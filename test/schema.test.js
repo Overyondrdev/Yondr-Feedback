@@ -52,3 +52,15 @@ test('adding section_json keeps every existing row and value, and runs again wit
   assert.deepEqual(after.map((r) => r.section_json), before.map(() => null));
   assert.deepEqual(after, before.map((r) => ({ ...r, section_json: null })));
 });
+
+test('adding topic keeps every existing row and value (NULL topic), and runs again without error', async () => {
+  const db = legacyDb();
+  await applySchema(db);
+  const before = db.sqlite.prepare('SELECT id, project, type, message FROM feedback ORDER BY id').all().map((r) => ({ ...r }));
+  db.sqlite.exec('ALTER TABLE feedback DROP COLUMN topic');
+  await applySchema(db);
+  await applySchema(db);
+  assert.equal(columns(db).filter((c) => c === 'topic').length, 1);
+  assert.deepEqual(db.sqlite.prepare('SELECT id, project, type, message FROM feedback ORDER BY id').all().map((r) => ({ ...r })), before);
+  assert.ok(db.sqlite.prepare('SELECT topic FROM feedback').all().every((r) => r.topic === null));
+});
