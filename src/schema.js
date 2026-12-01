@@ -109,10 +109,13 @@ export const SCHEMA = [
 //   project      which site or tool the feedback is about (v1, v2, portal, ads, requests, cards, ...)
 //   asset        optional id of one item inside that project (an ad, a request, a card design)
 //   asset_label  human-readable name of that item, as the embedding tool described it
+//   section_json the part of the page the person was looking at (JSON, see cleanSection in src/api.js); NULL for
+//                rows written before 2026-12 and by older widgets
 export const ADDED_COLUMNS = [
   ['feedback', 'project', 'TEXT'],
   ['feedback', 'asset', 'TEXT'],
   ['feedback', 'asset_label', 'TEXT'],
+  ['feedback', 'section_json', 'TEXT'],
 ];
 
 // Run after the columns exist.

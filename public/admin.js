@@ -13,7 +13,41 @@
   function projectName(p) { return PROJECTS[p] || p; }
   function projectOf(i) { return i.project || i.site; }
   function projectLabels(keys) { var o = {}; keys.forEach(function (k) { o[k] = projectName(k); }); return o; }
+  /* yfb-spot:start (pure; tested by test/admin-spot.test.js) */
+  // Where the person was: the page, the section in view when they opened the feedback panel (`section`, from
+  // 2026-12) and a link that opens the page there. The widget on that page reads #yfb-at=<JSON>, scrolls to the
+  // element (pinned element first, then the section's id or selector, then the saved scroll position), outlines it
+  // and removes the fragment. Older items have no section: scroll position only, or just the page.
+  function spotOf(i) {
+    var url = String(i.url || '');
+    if (!/^https?:\/\//.test(url)) return { url: null, exact: false };
+    var c = i.context || {}, sec = i.section || null, pin = c.pinned || null, at = {};
+    if (pin && pin.selector) { at.s = pin.selector; if (pin.rect && typeof pin.rect.y === 'number') at.y = Math.max(0, pin.rect.y - 120); }
+    else if (sec && (sec.id || sec.selector)) { if (sec.id) at.id = sec.id; if (sec.selector) at.s = sec.selector; }
+    if (at.y == null) { var sc = (sec && sec.scroll) || c.scroll; if (sc && typeof sc.y === 'number') at.y = sc.y; }
+    var base = url.split('#')[0];
+    if (!at.s && !at.id && !at.y) return { url: base, exact: false };
+    return { url: base + '#yfb-at=' + encodeURIComponent(JSON.stringify(at)), exact: true };
+  }
+  function sectionName(i) {
+    var sec = i.section;
+    if (!sec) return '';
+    if (sec.heading) return sec.heading;
+    if (sec.index && sec.count) return 'Section ' + sec.index + ' of ' + sec.count;
+    return sec.id ? '#' + sec.id : '';
+  }
+  /* yfb-spot:end */
   function assetPill(i) { return i.asset ? h('span', { class: 'pill asset', title: 'Asset ' + i.asset, text: clipWords(i.asset_label || i.asset, 40) }) : null; }
+  // "Page: Home (/, V1) · Section: How it works   Open at this spot"
+  function whereLine(i) {
+    var sp = spotOf(i), sec = sectionName(i);
+    var page = (i.page_title ? clipWords(i.page_title, 60) + ' ' : '') + '(' + [i.path || '/', projectName(projectOf(i))].join(', ') + ')';
+    return h('div', { class: 'where' }, [
+      h('span', {}, [h('span', { class: 'k', text: 'Page: ' }), h('span', { text: page })]),
+      sec ? h('span', {}, [h('span', { class: 'k', text: '· Section: ' }), h('b', { text: clipWords(sec, 80) })]) : null,
+      sp.url ? h('a', { class: 'spot', href: sp.url, target: '_blank', rel: 'noopener', html: (sp.exact ? 'Open at this spot ' : 'Open page ') + ICONS.ext }) : null,
+    ]);
+  }
 
   var S = {
     me: null, view: (location.hash.replace('#', '') || 'overview'), items: [], stats: null, summary: null, admins: [],
@@ -396,7 +430,9 @@
     if (!S.items.length) { mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'Nothing matches' }), h('p', { text: 'Try clearing a filter.' })])); return; }
     var list = h('div', { class: 'items' });
     S.items.forEach(function (i) {
-      list.appendChild(h('button', { class: 'it' + (S.openId === i.id ? ' sel' : ''), type: 'button', 'data-id': i.id, onclick: function () { openItem(i.id); } }, [
+      // The row is a card holding the item button and, under it, where the person was (with a link to that spot):
+      // a link can't sit inside a button.
+      list.appendChild(h('div', { class: 'itw' + (S.openId === i.id ? ' sel' : '') }, [h('button', { class: 'it', type: 'button', 'data-id': i.id, onclick: function () { openItem(i.id); } }, [
         h('span', { class: 'id', text: '#' + i.id }),
         h('span', {}, [
           h('span', { class: 'meta' }, [prioDot(i.priority), h('span', { class: 'pill t', text: TYPES[i.type] }), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
@@ -409,7 +445,7 @@
           h('span', { title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count }),
           h('b', { title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score }),
         ]),
-      ]));
+      ]), whereLine(i)]));
     });
     mainEl.appendChild(list);
   }
@@ -591,7 +627,7 @@
     var d = S.detail;
     var body = h('div', { class: 'db' });
     drawerEl.appendChild(h('div', { class: 'dh' }, [h('h2', { text: '#' + S.openId }), d ? statusPill(d.item.status) : null,
-      d && /^https?:\/\//.test(d.item.url || '') ? h('a', { class: 'btn', href: d.item.url, target: '_blank', rel: 'noopener', html: 'Open page ' + ICONS.ext }) : null,
+      d && spotOf(d.item).url ? h('a', { class: 'btn', href: spotOf(d.item).url, target: '_blank', rel: 'noopener', html: (spotOf(d.item).exact ? 'Open at this spot ' : 'Open page ') + ICONS.ext }) : null,
       h('button', { class: 'btn x', type: 'button', 'aria-label': 'Close', html: ICONS.close, onclick: closeItem })]));
     drawerEl.appendChild(body);
     function refocus() {
@@ -625,6 +661,7 @@
     tagWrap.appendChild(tagIn);
     body.appendChild(tagWrap);
 
+    body.appendChild(whereLine(i));
     body.appendChild(h('div', { class: 'message' }, [
       h('div', { class: 'by' }, [avatar(i.author_email), h('b', { text: name(i.author_email) }), h('span', { text: '· ' + ago(i.created_at) }), h('span', { class: 'pill t', text: TYPES[i.type] }), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), assetPill(i)]),
       i.message,
@@ -666,6 +703,13 @@
       h('button', { class: 'linkbtn', type: 'button', text: 'All feedback on it', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: i.asset, q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
     if (/^https?:\/\//.test(i.url || '')) row('Page', h('a', { href: i.url, target: '_blank', rel: 'noopener', text: i.path || i.url }));
     row('Page title', i.page_title);
+    var sec = i.section;
+    if (sec) row('Section', h('span', {}, [h('b', { text: sectionName(i) }),
+      sec.trail && sec.trail.length > 1 ? h('div', { style: 'color:var(--muted)', text: sec.trail.join(' › ') }) : null,
+      h('div', { style: 'color:var(--muted)' }, [
+        sec.index && sec.count ? 'Section ' + sec.index + ' of ' + sec.count + ' on the page' : null,
+        sec.at === 'pin' ? (sec.index ? ' · ' : '') + 'where they pointed' : sec.at === 'submit' ? (sec.index ? ' · ' : '') + 'in view when they sent it' : sec.at === 'open' ? (sec.index ? ' · ' : '') + 'in view when they opened feedback' : null]),
+      sec.selector ? h('code', { text: sec.selector }) : null]));
     if (c.pinned) row('Pointed at', h('span', {}, [h('code', { text: c.pinned.selector }), c.pinned.text ? h('div', { style: 'color:var(--muted)', text: '“' + c.pinned.text + '”' }) : null]));
     if (c.viewport) row('Screen', c.viewport.w + ' × ' + c.viewport.h + (c.viewport.dpr > 1 ? ' @' + c.viewport.dpr + 'x' : '') + (c.scroll ? ' · scrolled ' + c.scroll.y + 'px' : ''));
     if (c.userAgent) row('Browser', browser(c.userAgent));

@@ -127,6 +127,23 @@ A launcher tab (or the toolbar button) opens a panel in a Shadow DOM (no style l
   while new. A dot shows new activity.
 - Alt+Shift+F hides/shows the launcher.
 
+### Where on the page (section)
+
+When the panel opens, the widget notes **the section the person was looking at** (before the panel covers the page),
+and sends it with the feedback as `context.section`. If they then scroll more than a third of a screen before sending,
+it is taken again at submit; if they used **Point at it**, the pinned element's section wins. The section is the
+innermost `section`, `article`, `[role=region]`, `[data-section-id]` or `main` child (at least 200 px / a quarter of
+the screen tall) that fills most of the screen; the widget itself and the website toolbar are ignored. Sent:
+`{ id, heading, selector, tag, index, count, trail, offset, scroll: { x, y }, viewport: { w, h }, at }`: the
+section's id (or its heading's), its first heading (≤ 120 characters), a CSS path, its position among the page's
+sections, a heading trail like `Home › How it works › Pricing`, and `at` = `open` | `submit` | `pin`. Only page
+structure: never form values or anything typed, and no automatic screenshot.
+
+**Open at this spot**: a page that embeds the widget, opened with `#yfb-at=<URL-encoded JSON { id?, s?, y? }>`,
+scrolls to the element (`id`, else the selector `s`; the section rather than its heading when both match), outlines it
+for about 3 seconds, or scrolls to `y` when neither is found, then removes the fragment from the address bar. Without
+that fragment the widget never scrolls the page. The admin builds these links.
+
 ## Browser errors
 
 Every page that embeds the widget also reports its own JavaScript errors (`window` `error` and
@@ -150,8 +167,13 @@ Every page that embeds the widget also reports its own JavaScript errors (`windo
 
 https://feedback.overyondrdev.com/admin (`/` redirects there). Overview (KPIs, AI summary, pipeline, by project, pages
 and assets with most feedback, activity), Inbox (filters: search, status, type, **project**, **asset**, priority,
-owner, sort), Board (drag between statuses), Themes & summary (Workers AI), Errors (browser errors from embedding
+owner, sort; each item shows **Page: title (path, project) · Section: heading** and **Open at this spot**), Board (drag between statuses), Themes & summary (Workers AI), Errors (browser errors from embedding
 pages, by project and page), People & access, CSV export.
+
+Each item's details show the **Section** (heading, heading trail, "Section 3 of 7", when it was taken, CSS path) and
+an **Open at this spot** link: the pinned element when there is one, else the section (id + selector), with the scroll
+position as fallback. Older items without a section link to their saved scroll position ("Open at this spot"), or just
+"Open page" when there is none.
 
 Person fields use the shared Yondr people picker (`https://auth.overyondrdev.com/people-picker.js`,
 overyondr-website-v1 `docs/PLATFORM.md` §8): type a letter or two of a name and pick from at most 6 people. That covers
@@ -204,7 +226,7 @@ subjective, and can revert a fix.
 
 | Table | What |
 | --- | --- |
-| `feedback` | One item: `author_email`, `project`, `asset`, `asset_label`, `url`, `path`, `page_title`, `type`, `priority`, `status`, `title`, `message`, `assignee`, `tags` (JSON), `context` (JSON: viewport, scroll, browser, pinned element), `score`, `comment_count`, `attachment_count`. `site` is the legacy name of `project` (kept equal to it). |
+| `feedback` | One item: `author_email`, `project`, `asset`, `asset_label`, `url`, `path`, `page_title`, `type`, `priority`, `status`, `title`, `message`, `assignee`, `tags` (JSON), `context` (JSON: viewport, scroll, browser, pinned element), `section_json` (JSON: the section in view, see *Where on the page*; NULL on older rows), `score`, `comment_count`, `attachment_count`. `site` is the legacy name of `project` (kept equal to it). |
 | `attachments` | Screenshot metadata; the image is in KV under `shot/<id>` |
 | `comments` | Replies; `internal = 1` = admin-only note |
 | `votes` | Agree (+1) / disagree (−1) per admin |
@@ -217,7 +239,8 @@ subjective, and can revert a fix.
 `src/schema.js` applies the schema on the first request of each isolate. Changes must be **additive and idempotent**
 (new nullable columns via `ADDED_COLUMNS`, `CREATE … IF NOT EXISTS`); `migrations/` documents the same SQL.
 The 2026-11 upgrade added `project`, `asset`, `asset_label` and backfilled `project` from `site`; browser-error
-reporting added the three `client_error*` tables (`migrations/0003_client_errors.sql`).
+reporting added the three `client_error*` tables (`migrations/0003_client_errors.sql`); 2026-12 added
+`feedback.section_json` (`migrations/0004_section.sql`).
 
 ## API
 
@@ -227,13 +250,16 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | --- | --- | --- |
 | `GET me` | anyone | `{ email, role, isAdmin }` |
 | `GET feedback?scope=mine\|all&project=&asset=&status=&type=&priority=&assignee=&author=&path=&q=&sort=&limit=` | anyone (`all` = admins) | List. `asset=` (empty) = page feedback only; `site=` still works as `project=` |
-| `POST feedback` | anyone | `{ project, asset?, assetLabel?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }` |
+| `POST feedback` | anyone | `{ project, asset?, assetLabel?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json` |
 | `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
 | `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote |
 | `GET attachments/:id` | author or admin | Screenshot image |
 | `POST client-errors` | anyone (60/hour) | `{ project, page_path, errors: [{ message, source, count, page_path? }] }` (≤ 20) → 202 `{ accepted, forwarded }` |
 | `GET client-errors?project=&days=` | admins | `{ items: [...], byProject: [{ project, n, distinct_errors, last_seen }] }` |
 | `GET stats`, `GET/POST summary`, `GET/POST/DELETE admins`, `GET export.csv` | admins | Dashboard data |
+
+Every item (list and detail) has `section`: the section object above, or `null` for older items. `export.csv` has a
+`section` column (its heading).
 
 ## Security
 

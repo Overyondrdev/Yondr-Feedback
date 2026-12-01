@@ -36,3 +36,19 @@ test('a brand-new database gets the full schema', async () => {
   for (const t of ['activity', 'admins', 'attachments', 'comments', 'feedback', 'summaries', 'votes']) assert.ok(tables.includes(t), t);
   assert.ok(columns(db).includes('asset_label'));
 });
+
+test('adding section_json keeps every existing row and value, and runs again without error', async () => {
+  const db = legacyDb();
+  await applySchema(db);
+  db.sqlite.prepare("UPDATE feedback SET context = '{\"scroll\":{\"x\":0,\"y\":500}}', asset = 'ad-1' WHERE site = 'v1'").run();
+  const before = db.sqlite.prepare('SELECT * FROM feedback ORDER BY id').all().map((r) => ({ ...r }));
+  // Simulate a database from before this column existed but with data written since.
+  db.sqlite.exec('ALTER TABLE feedback DROP COLUMN section_json');
+  await applySchema(db);
+  await applySchema(db);
+  assert.equal(columns(db).filter((c) => c === 'section_json').length, 1);
+  const after = db.sqlite.prepare('SELECT * FROM feedback ORDER BY id').all().map((r) => ({ ...r }));
+  assert.equal(after.length, before.length);
+  assert.deepEqual(after.map((r) => r.section_json), before.map(() => null));
+  assert.deepEqual(after, before.map((r) => ({ ...r, section_json: null })));
+});

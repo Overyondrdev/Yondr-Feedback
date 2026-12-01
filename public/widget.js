@@ -372,6 +372,9 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .danger{color:#a3311f}\
 .spinner{width:22px;height:22px;border-radius:50%;border:2.5px solid rgba(28,48,11,.15);border-top-color:var(--g);animation:spin .8s linear infinite;margin:40px auto}\
 @keyframes spin{to{transform:rotate(360deg)}}\
+.spot-hl{position:fixed;z-index:2147482998;pointer-events:none;border:3px solid var(--l);border-radius:6px;box-shadow:0 0 0 2px var(--g),0 0 0 9999px rgba(28,48,11,.18)}\
+.spot-hl.anim{animation:yfbspot 3.2s ease forwards}\
+@keyframes yfbspot{0%,70%{opacity:1}100%{opacity:0}}\
 .pick-hl{position:fixed;z-index:2147482999;pointer-events:none;border:2px solid var(--g);background:rgba(28,48,11,.10);border-radius:4px;box-shadow:0 0 0 2px var(--ow),0 0 0 9999px rgba(28,48,11,.28);transition:all .06s}\
 .pick-tip{position:fixed;z-index:2147483002;left:50%;top:16px;transform:translateX(-50%);background:var(--g);color:var(--ow);border-radius:999px;padding:10px 16px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.35)}\
 .pick-tip b{color:var(--l)}\
@@ -475,7 +478,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 
   var state = {
     open: false, tab: 'new', type: store.get('draft:type', 'idea'), priority: 'normal',
-    asset: defaultAsset, message: '', shots: [], pin: null, sending: false,
+    asset: defaultAsset, message: '', shots: [], pin: null, section: null, sending: false,
     me: null, items: null, detail: null, filter: 'page', hidden: store.get('hidden', false), error: '',
     seen: store.get('seen', {}), lastId: null, about: store.get('draft:about', 'portal'),
   };
@@ -506,6 +509,8 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     state.lastId = null;
   }
   function toggle(open) {
+    // What the person was looking at, before the panel covers it.
+    if (open && !state.open) state.section = captureSection('open');
     state.open = open;
     panel.classList.toggle('hidden', !open);
     launcher.classList.toggle('hidden', open || state.hidden);
@@ -1121,8 +1126,147 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       language: navigator.language,
       referrer: document.referrer || null,
       pinned: state.pin,
+      section: sectionNow(),
     };
   }
+
+  // ------------------------------------------------------- where on the page
+  // The section the person was looking at: taken when the panel opens (what was on screen before the panel covered
+  // it), again at submit if they scrolled far since, and from the pinned element when they pointed at something.
+  // Only page structure: ids, headings, a CSS path, positions. Never form values or anything typed.
+  var SECTION_SEL = 'section, article, [role="region"], [data-section-id], main > *, body > header, body > footer, body > div > header, body > div > footer';
+  function topInset() { return bar && offsetOn ? BAR_H : 0; }
+  function visibleH(r) { return Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, topInset())); }
+  function textOf(n) { return n ? String(n.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) : ''; }
+  function goodId(id) { return id && !/^yui_|^\d/.test(id) && id.length <= 200 ? id : null; }
+  function sectionCandidates() {
+    var minH = Math.min(200, window.innerHeight * 0.25);
+    return [].slice.call(document.querySelectorAll(SECTION_SEL)).filter(function (n) {
+      if (n === hostEl || hostEl.contains(n) || n.closest('form') && n.tagName !== 'SECTION') return false;
+      var r = n.getBoundingClientRect();
+      return r.height >= minH && r.width >= 120;
+    });
+  }
+  function headingIn(n) {
+    var hs = n.querySelectorAll('h1, h2, h3, h4, [role="heading"]');
+    for (var i = 0; i < hs.length; i++) { var r = hs[i].getBoundingClientRect(); if (r.width && r.height && textOf(hs[i])) return hs[i]; }
+    return null;
+  }
+  // The last heading that starts above `y` (document order), for sections without a heading of their own.
+  function headingBefore(n) {
+    var all = document.querySelectorAll('h1, h2, h3'), found = null;
+    for (var i = 0; i < all.length; i++) {
+      if (hostEl.contains(all[i])) continue;
+      if (all[i].compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING) { if (textOf(all[i])) found = all[i]; } else break;
+    }
+    return found;
+  }
+  function describeSection(n, all, at) {
+    var h = headingIn(n) || headingBefore(n);
+    var label = n.getAttribute('aria-label');
+    var lb = n.getAttribute('aria-labelledby') && document.getElementById(n.getAttribute('aria-labelledby'));
+    var heading = textOf(h) || (label ? String(label).trim().slice(0, 120) : '') || textOf(lb);
+    // A trail like "Home › How it works › Pricing": the page's h1, the section heading, and the sub-heading nearest
+    // the top of the screen inside the section.
+    var trail = [];
+    var h1 = document.querySelector('h1');
+    if (h1 && !hostEl.contains(h1) && textOf(h1)) trail.push(textOf(h1));
+    if (heading) trail.push(heading);
+    var subs = n.querySelectorAll('h2, h3, h4'), sub = null;
+    for (var i = 0; i < subs.length; i++) { var sr = subs[i].getBoundingClientRect(); if (sr.height && sr.top <= window.innerHeight * 0.5) sub = subs[i]; }
+    if (sub && textOf(sub)) trail.push(textOf(sub));
+    trail = trail.filter(function (t, k) { return t && trail.indexOf(t) === k; }).slice(0, 4);
+    var r = n.getBoundingClientRect();
+    return {
+      id: goodId(n.id) || (h && n.contains(h) ? goodId(h.id) : null),
+      heading: heading || null,
+      selector: cssPath(n),
+      tag: n.tagName.toLowerCase(),
+      index: all.indexOf(n) + 1 || null, count: all.length || null,
+      trail: trail,
+      offset: Math.round(topInset() - r.top),
+      scroll: { x: Math.round(window.scrollX), y: Math.round(window.scrollY) },
+      viewport: { w: window.innerWidth, h: window.innerHeight },
+      at: at,
+    };
+  }
+  function captureSection(at) {
+    try {
+      var all = sectionCandidates();
+      // Innermost section-like elements: a wrapper (an <article> holding the page's <section>s) is not a section.
+      var leaves = all.filter(function (n) { return !all.some(function (m) { return m !== n && n.contains(m); }); });
+      var best = null, bestH = 0, mid = window.innerHeight / 2;
+      leaves.forEach(function (n) {
+        var r = n.getBoundingClientRect(), v = visibleH(r);
+        if (!v) return;
+        // Ties go to the one nearer the middle of the screen.
+        var d = Math.abs((Math.max(r.top, 0) + Math.min(r.bottom, window.innerHeight)) / 2 - mid);
+        if (v > bestH + 8 || (Math.abs(v - bestH) <= 8 && best && d < best.d)) { best = { n: n, d: d }; bestH = v; }
+      });
+      if (!best) return { scroll: { x: Math.round(window.scrollX), y: Math.round(window.scrollY) }, viewport: { w: window.innerWidth, h: window.innerHeight }, at: at };
+      return describeSection(best.n, leaves, at);
+    } catch (e) { return null; }
+  }
+  function sectionOf(node, at) {
+    try {
+      var all = sectionCandidates();
+      var leaves = all.filter(function (n) { return !all.some(function (m) { return m !== n && n.contains(m); }); });
+      for (var n = node; n && n !== document.body; n = n.parentElement) if (all.indexOf(n) > -1) return describeSection(n, leaves, at);
+    } catch (e) { /* fall through */ }
+    return null;
+  }
+  // Called at submit: the section from when the panel opened, unless the person has since scrolled more than a third
+  // of a screen; the pinned element's section wins.
+  function sectionNow() {
+    if (state.pin && state.pin.selector) {
+      var p = null;
+      try { p = document.querySelector(state.pin.selector); } catch (e) { p = null; }
+      var ps = p && sectionOf(p, 'pin');
+      if (ps) return ps;
+    }
+    var s = state.section;
+    if (!s || !s.scroll || Math.abs(s.scroll.y - window.scrollY) > window.innerHeight / 3) s = captureSection('submit');
+    return s;
+  }
+
+  // "Open at this spot" links from the admin: #yfb-at=<JSON { id?, s? (selector), y? (scroll y) }>. Only then the
+  // widget scrolls to the element (or the saved scroll position), outlines it for a moment and removes the fragment.
+  function openAtSpot() {
+    var m = /^#yfb-at=(.*)$/.exec(location.hash || '');
+    if (!m) return;
+    var spot = null;
+    try { spot = JSON.parse(decodeURIComponent(m[1])); } catch (e) { spot = null; }
+    try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) { /* ignore */ }
+    if (!spot || typeof spot !== 'object') return;
+    function go() {
+      var byId = typeof spot.id === 'string' && spot.id ? document.getElementById(spot.id) : null, bySel = null;
+      if (typeof spot.s === 'string' && spot.s) { try { bySel = document.querySelector(spot.s); } catch (e) { bySel = null; } }
+      // The id may be the section's heading: then the section itself (the selector) is the better target.
+      var target = byId && bySel && bySel.contains(byId) ? bySel : byId || bySel;
+      if (target && hostEl.contains(target)) target = null;
+      var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (target) {
+        var y = target.getBoundingClientRect().top + window.scrollY - topInset() - 16;
+        window.scrollTo({ top: Math.max(0, y), behavior: reduce ? 'auto' : 'smooth' });
+        // A fixed outline that follows the element while the page scrolls to it, then goes away.
+        var hl = el('div', { class: 'spot-hl' + (reduce ? '' : ' anim'), 'aria-hidden': 'true' });
+        root.appendChild(hl);
+        var until = Date.now() + 3200;
+        (function follow() {
+          if (Date.now() > until || !target.isConnected) { hl.remove(); return; }
+          var r = target.getBoundingClientRect();
+          hl.style.left = (r.left - 4) + 'px'; hl.style.top = (r.top - 4) + 'px';
+          hl.style.width = (r.width + 8) + 'px'; hl.style.height = (r.height + 8) + 'px';
+          requestAnimationFrame(follow);
+        })();
+      } else if (typeof spot.y === 'number' && isFinite(spot.y)) {
+        window.scrollTo({ top: Math.max(0, spot.y), behavior: reduce ? 'auto' : 'smooth' });
+      }
+    }
+    // Let the page lay itself out (images, fonts) before measuring.
+    if (document.readyState === 'complete') setTimeout(go, 300); else window.addEventListener('load', function () { setTimeout(go, 300); }, { once: true });
+  }
+  openAtSpot();
 
   function send() {
     if (state.sending || !state.message.trim()) return;
@@ -1138,6 +1282,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     } }).then(function (d) {
       state.sending = false;
       state.message = ''; state.shots = []; state.pin = null; state.priority = 'normal';
+      state.section = captureSection('open');
       saveDraft();
       state.lastId = d.id;
       render();
