@@ -168,6 +168,83 @@
   var ABOUT = [['portal', 'Both or general'], ['v1', 'V1'], ['v2', 'V2']];
   var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
 
+  /* yfb-profiles:start (pure; tested by test/widget-profiles.test.js) */
+  // Per-project options. A tool can have its own labels for the feedback types (the STORED values stay the seven
+  // types above, so the admin, filters and Yondr Ops auto-fix (bugs only) work unchanged), a "Which part?" topic list
+  // (stored as `topic`; preselected from the page's route), and `private: true` for tools whose pages show
+  // confidential content: then only the route is sent, never the page's title, headings, element text or query string.
+  var PROFILES = {
+    // Marketing requests (requests.overyondrdev.com): the screens and features of the request portal.
+    requests: {
+      intro: 'Something broken, confusing or missing in the request portal? Tell the team that builds it.',
+      types: [
+        ['bug', 'Something\u2019s broken', 'An error, a button that does nothing, a page that won\u2019t load', 'What happened, and what did you expect instead?'],
+        ['design', 'Hard to use', 'Confusing, too many steps, hard to find', 'What were you trying to do, and what made it hard?'],
+        ['content', 'Wording or help', 'Labels, questions, help text, emails', 'Which words should change, and to what?'],
+        ['idea', 'Idea or improvement', 'Something the portal could do better', 'What\u2019s your idea? What would it make easier?'],
+        ['question', 'Question', 'Not sure how something works', 'What\u2019s unclear?'],
+        ['praise', 'Love it', 'Something that works well', 'What do you like about this?'],
+        ['other', 'Other', 'Anything else', 'What\u2019s on your mind?'],
+      ],
+      topicLabel: 'Which part of the portal?',
+      topicNone: 'Not sure / the whole portal',
+      topics: [
+        ['lists', 'Home, my requests & search'],
+        ['new-request', 'New request form'],
+        ['request-types', 'Request types & questions'],
+        ['request-page', 'Request page & status'],
+        ['approvals', 'Approvals'],
+        ['conversation', 'Questions & comments'],
+        ['files', 'Files & deliverable review'],
+        ['notifications', 'Notifications & email'],
+        ['queue', 'Work queue'],
+        ['reports', 'Reports & export'],
+        ['admin', 'People & routing'],
+        ['settings', 'Settings'],
+      ],
+      private: true,
+      // The screen a path shows, and the topic it suggests. Only the route: request refs (MR-12) and type ids.
+      route: function (path) {
+        var p = String(path || '/').replace(/\/+$/, '') || '/', m;
+        if (p === '/') return { screen: 'Home', topic: 'lists' };
+        if (p === '/new') return { screen: 'New request', topic: 'new-request' };
+        if ((m = /^\/new\/([\w-]{1,60})$/.exec(p))) return { screen: 'New request \u00b7 ' + m[1], topic: 'new-request' };
+        if ((m = /^\/requests\/(MR-\d{1,9})\/edit$/i.exec(p))) return { screen: 'Edit ' + m[1].toUpperCase(), topic: 'new-request' };
+        if ((m = /^\/requests\/(MR-\d{1,9})$/i.exec(p))) return { screen: 'Request ' + m[1].toUpperCase(), topic: 'request-page' };
+        if (p === '/requests') return { screen: 'My requests', topic: 'lists' };
+        if (p === '/approvals') return { screen: 'Approvals', topic: 'approvals' };
+        if (p === '/queue') return { screen: 'Work queue', topic: 'queue' };
+        if (p === '/reports') return { screen: 'Reports', topic: 'reports' };
+        if ((m = /^\/admin(?:\/(types|audit))?$/.exec(p))) return { screen: 'People & routing' + (m[1] ? (m[1] === 'types' ? ' \u00b7 Routing' : ' \u00b7 Audit log') : ''), topic: 'admin' };
+        if (p === '/settings') return { screen: 'Settings', topic: 'settings' };
+        if (p === '/help') return { screen: 'Help', topic: null };
+        return { screen: 'Marketing requests', topic: null };
+      },
+    },
+  };
+  function profileFor(project) { return Object.prototype.hasOwnProperty.call(PROFILES, project) ? PROFILES[project] : null; }
+  /* yfb-profiles:end */
+  // The current project's options (setProject() switches them).
+  var PROFILE, PRIVATE, TOPICS;
+  var BASE_TYPES = TYPES, BASE_PLACEHOLDER = PLACEHOLDER;
+  function applyProfile() {
+    PROFILE = profileFor(PROJECT);
+    PRIVATE = !!(PROFILE && PROFILE.private);
+    TOPICS = (PROFILE && PROFILE.topics) || null;
+    TYPES = PROFILE && PROFILE.types ? PROFILE.types.map(function (t) { return [t[0], t[1], t[2]]; }) : BASE_TYPES;
+    PLACEHOLDER = BASE_PLACEHOLDER;
+    if (PROFILE && PROFILE.types) {
+      PLACEHOLDER = {};
+      PROFILE.types.forEach(function (t) { PLACEHOLDER[t[0]] = t[3] || BASE_PLACEHOLDER[t[0]]; });
+    }
+  }
+  applyProfile();
+  function routeInfo() { return PROFILE && PROFILE.route ? PROFILE.route(location.pathname) || {} : {}; }
+  // What leaves the page about where the person is. Private tools: the route only.
+  function pagePath() { return PRIVATE ? location.pathname : location.pathname + location.search; }
+  function pageUrl() { return PRIVATE ? location.origin + location.pathname : location.href; }
+  function pageTitle() { return PRIVATE ? (routeInfo().screen || projectName(PROJECT)) : document.title; }
+
   var MOD = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘' : 'Ctrl';
 
   var store = {
@@ -311,6 +388,9 @@ h3{font:500 22px/1.15 var(--serif);color:var(--g);margin:0 0 4px}\
 textarea{display:block;width:100%;min-height:110px;max-height:260px;resize:vertical;border:1px solid var(--line);border-radius:12px;background:#fff;\
  padding:12px 14px;font:inherit;font-size:14.5px;color:var(--ob);line-height:1.5;transition:border-color .15s,box-shadow .15s}\
 textarea:focus{outline:0;border-color:var(--g);box-shadow:0 0 0 3px rgba(28,48,11,.16)}\
+.select{display:block;width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:10px 12px;font:inherit;\
+ font-size:14.5px;color:var(--ob);cursor:pointer}\
+.select:focus{outline:0;border-color:var(--g);box-shadow:0 0 0 3px rgba(28,48,11,.16)}\
 .tools{display:flex;gap:6px;margin-top:10px}\
 .tool{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--line);background:var(--ow);border-radius:12px;\
  padding:9px 6px;font-size:12.5px;font-weight:600;color:var(--g);transition:all .15s}\
@@ -481,7 +561,12 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     asset: defaultAsset, message: '', shots: [], pin: null, section: null, sending: false,
     me: null, items: null, detail: null, filter: 'page', hidden: store.get('hidden', false), error: '',
     seen: store.get('seen', {}), lastId: null, about: store.get('draft:about', 'portal'),
+    topic: null, topicPicked: false,
   };
+  // A remembered type this project doesn't offer falls back to Idea.
+  if (!TYPES.some(function (t) { return t[0] === state.type; })) state.type = 'idea';
+  // The topic follows the screen until the person picks one.
+  function autoTopic() { if (TOPICS && !state.topicPicked) state.topic = routeInfo().topic || null; }
   // Drafts are kept per page, and per asset when feedback is about one (same key as before for plain pages).
   function draftKey() { return 'draft:' + location.pathname + (state.asset ? '::asset:' + PROJECT + ':' + state.asset.id : ''); }
   state.message = store.get(draftKey(), '');
@@ -510,7 +595,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   }
   function toggle(open) {
     // What the person was looking at, before the panel covers it.
-    if (open && !state.open) state.section = captureSection('open');
+    if (open && !state.open) { state.section = captureSection('open'); autoTopic(); }
     state.open = open;
     panel.classList.toggle('hidden', !open);
     launcher.classList.toggle('hidden', open || state.hidden);
@@ -930,6 +1015,9 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       var p = String(name || '').trim().toLowerCase();
       if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(p)) throw new Error('YondrFeedback.setProject: use lowercase letters, digits and hyphens');
       PROJECT = p;
+      applyProfile();
+      if (!TYPES.some(function (t) { return t[0] === state.type; })) state.type = 'idea';
+      state.topicPicked = false; autoTopic();
       if (state.open) render();
     },
   };
@@ -979,6 +1067,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     if (state.lastId) return renderThanks();
     bodyEl.appendChild(el('h3', { text: 'Share your thoughts' }));
     bodyEl.appendChild(el('p', { class: 'sub', text: state.asset ? 'Bugs, design notes, copy edits, ideas — anything about this item helps.'
+      : PROFILE && PROFILE.intro ? PROFILE.intro
       : WEBSITE && SITE === 'portal' ? 'Ideas, bugs, design notes, copy edits: anything about either version helps.' : 'Bugs, design notes, copy edits, ideas — anything about this page helps.' }));
 
     if (state.asset) {
@@ -1006,6 +1095,19 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
         onclick: function () { state.type = t[0]; saveDraft(); render(); } }));
     });
     bodyEl.appendChild(chips);
+
+    if (TOPICS) {
+      // "Which part of the portal?": preselected from the screen; optional.
+      var topicSel = el('select', { class: 'select', id: 'yfb-topic' });
+      [[''].concat(PROFILE.topicNone || 'Not sure')].concat(TOPICS).forEach(function (t) {
+        var o = el('option', { value: t[0], text: t[1] });
+        if ((state.topic || '') === t[0]) o.selected = true;
+        topicSel.appendChild(o);
+      });
+      topicSel.addEventListener('change', function () { state.topic = topicSel.value || null; state.topicPicked = true; });
+      bodyEl.appendChild(el('label', { class: 'label', for: 'yfb-topic', text: PROFILE.topicLabel || 'Which part?' }));
+      bodyEl.appendChild(topicSel);
+    }
 
     bodyEl.appendChild(el('span', { class: 'label', text: 'Details' }));
     // Bug reports may become PUBLIC GitHub issues (auto-fix): say so, and link the notice to the message box.
@@ -1059,7 +1161,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     });
     bodyEl.appendChild(seg);
 
-    var pageName = location.pathname === '/' ? 'home' : location.pathname;
+    var pageName = PRIVATE ? pageTitle() : location.pathname === '/' ? 'home' : location.pathname;
     bodyEl.appendChild(el('div', { class: 'ctx' }, [
       'On', el('b', { text: WEBSITE && SITE === 'portal' ? 'the version page' : WEBSITE ? SITE.toUpperCase() + ' ' + pageName : projectName(PROJECT) + ' · ' + pageName }),
       '· ' + window.innerWidth + '×' + window.innerHeight,
@@ -1124,7 +1226,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       scroll: { x: Math.round(window.scrollX), y: Math.round(window.scrollY) },
       userAgent: navigator.userAgent,
       language: navigator.language,
-      referrer: document.referrer || null,
+      referrer: (PRIVATE ? String(document.referrer || '').split(/[?#]/)[0] : document.referrer) || null,
       pinned: state.pin,
       section: sectionNow(),
     };
@@ -1138,7 +1240,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   function topInset() { return bar && offsetOn ? BAR_H : 0; }
   function visibleH(r) { return Math.max(0, Math.min(r.bottom, window.innerHeight) - Math.max(r.top, topInset())); }
   function textOf(n) { return n ? String(n.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120) : ''; }
-  function goodId(id) { return id && !/^yui_|^\d/.test(id) && id.length <= 200 ? id : null; }
+  function goodId(id) { return id && !/^yui_|^\d/.test(id) && id.length <= 200 && !(PRIVATE && id.indexOf('@') > -1) ? id : null; }
   function sectionCandidates() {
     var minH = Math.min(200, window.innerHeight * 0.25);
     return [].slice.call(document.querySelectorAll(SECTION_SEL)).filter(function (n) {
@@ -1165,16 +1267,17 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     var h = headingIn(n) || headingBefore(n);
     var label = n.getAttribute('aria-label');
     var lb = n.getAttribute('aria-labelledby') && document.getElementById(n.getAttribute('aria-labelledby'));
-    var heading = textOf(h) || (label ? String(label).trim().slice(0, 120) : '') || textOf(lb);
+    var heading = PRIVATE ? '' : textOf(h) || (label ? String(label).trim().slice(0, 120) : '') || textOf(lb);
     // A trail like "Home › How it works › Pricing": the page's h1, the section heading, and the sub-heading nearest
     // the top of the screen inside the section.
     var trail = [];
     var h1 = document.querySelector('h1');
+    if (PRIVATE) h1 = null; // private tools: headings can be confidential content (a request's title)
     if (h1 && !hostEl.contains(h1) && textOf(h1)) trail.push(textOf(h1));
     if (heading) trail.push(heading);
     var subs = n.querySelectorAll('h2, h3, h4'), sub = null;
     for (var i = 0; i < subs.length; i++) { var sr = subs[i].getBoundingClientRect(); if (sr.height && sr.top <= window.innerHeight * 0.5) sub = subs[i]; }
-    if (sub && textOf(sub)) trail.push(textOf(sub));
+    if (sub && textOf(sub) && !PRIVATE) trail.push(textOf(sub));
     trail = trail.filter(function (t, k) { return t && trail.indexOf(t) === k; }).slice(0, 4);
     var r = n.getBoundingClientRect();
     return {
@@ -1277,12 +1380,14 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       type: state.type, priority: state.priority, message: state.message.trim(),
       project: WEBSITE && SITE === 'portal' && !state.asset ? state.about : PROJECT,
       asset: state.asset ? state.asset.id : null, assetLabel: state.asset ? state.asset.label : null,
-      url: location.href, path: location.pathname + location.search, pageTitle: document.title,
+      url: pageUrl(), path: pagePath(), pageTitle: pageTitle(),
+      topic: TOPICS ? state.topic : undefined,
       context: context(), screenshots: state.shots.map(function (s) { return { dataUrl: s.dataUrl, width: s.width, height: s.height }; }),
     } }).then(function (d) {
       state.sending = false;
       state.message = ''; state.shots = []; state.pin = null; state.priority = 'normal';
       state.section = captureSection('open');
+      state.topicPicked = false; autoTopic();
       saveDraft();
       state.lastId = d.id;
       render();
@@ -1295,13 +1400,15 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   }
 
   // ------------------------------------------------------- element picker
+  // Private tools: ids that hold an email address (e.g. a switch per person) are never used.
+  function idOk(id) { return !!id && !/^yui_|^\d/.test(id) && !(PRIVATE && id.indexOf('@') > -1); }
   function cssPath(node) {
     if (!(node instanceof Element)) return '';
-    if (node.id && !/^yui_|^\d/.test(node.id)) return '#' + CSS.escape(node.id);
+    if (idOk(node.id)) return '#' + CSS.escape(node.id);
     var parts = [];
     while (node && node.nodeType === 1 && node !== document.body && parts.length < 6) {
       var sel = node.tagName.toLowerCase();
-      if (node.id && !/^yui_|^\d/.test(node.id)) { parts.unshift('#' + CSS.escape(node.id)); break; }
+      if (idOk(node.id)) { parts.unshift('#' + CSS.escape(node.id)); break; }
       var cls = [].slice.call(node.classList).filter(function (c) { return !/^(yui|preScale|scaleIn|preFade|fadeIn|v1-)/.test(c); }).slice(0, 2);
       if (cls.length) sel += '.' + cls.map(function (c) { return CSS.escape(c); }).join('.');
       var p = node.parentElement;
@@ -1337,7 +1444,8 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       panel.classList.remove('hidden');
       if (!cancel && current) {
         var r = current.getBoundingClientRect();
-        var txt = (current.innerText || current.alt || current.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        // Private tools: no element text (it can be confidential content); the selector and position say where.
+        var txt = PRIVATE ? '' : (current.innerText || current.alt || current.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
         state.pin = {
           selector: cssPath(current), tag: current.tagName.toLowerCase(), text: txt,
           rect: { x: Math.round(r.left), y: Math.round(r.top + window.scrollY), w: Math.round(r.width), h: Math.round(r.height) },
@@ -1574,7 +1682,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 
   function renderMine() {
     if (!state.items) { bodyEl.appendChild(el('div', { class: 'spinner', 'aria-label': 'Loading' })); return; }
-    var here = location.pathname + location.search;
+    var here = pagePath();
     var a = state.asset;
     var list = state.filter !== 'page' ? state.items : state.items.filter(function (i) {
       if ((i.project || i.site) !== PROJECT) return false;

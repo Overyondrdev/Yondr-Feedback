@@ -242,7 +242,7 @@ test('the section in view is stored when the widget sends it, and is optional (o
 
   const csv = await call('/api/export.csv', { as: ADMIN });
   const text = await csv.res.text();
-  assert.match(text.split('\r\n')[0], /,"?section"?$|,section$/);
+  assert.match(text.split('\r\n')[0], /,"?section"?(,|$)/);
   assert.match(text, /"How it works"/);
 });
 
@@ -253,4 +253,40 @@ test('a malformed section is ignored, never fails the submission', async () => {
     const d = await call(`/api/feedback/${r.data.id}`);
     assert.equal(d.data.item.section, null);
   }
+});
+
+test('Marketing requests: project "requests" with a topic is stored, listed, filtered and editable by admins', async () => {
+  const origin = 'https://requests.overyondrdev.com';
+  const created = await call('/api/feedback', { method: 'POST', origin, body: {
+    project: 'requests', topic: 'approvals', type: 'bug', priority: 'normal', message: 'Approve button does nothing',
+    url: 'https://requests.overyondrdev.com/approvals', path: '/approvals', pageTitle: 'Approvals', context: {},
+  } });
+  assert.equal(created.status, 201);
+  assert.equal(created.res.headers.get('access-control-allow-origin'), origin);
+  const id = created.data.id;
+  const row = env.DB.sqlite.prepare('SELECT project, site, type, topic FROM feedback WHERE id = ?').get(id);
+  assert.deepEqual({ ...row }, { project: 'requests', site: 'requests', type: 'bug', topic: 'approvals' });
+
+  // Every existing type is still accepted for every project (the widget's labels change, the stored values don't).
+  for (const type of ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other']) {
+    const r = await call('/api/feedback', { method: 'POST', origin, body: { project: 'requests', type, message: type, url: 'u', path: '/' } });
+    assert.equal(env.DB.sqlite.prepare('SELECT type, topic FROM feedback WHERE id = ?').get(r.data.id).type, type);
+  }
+  // No topic, an invalid topic → NULL; other projects are unaffected.
+  const bad = await call('/api/feedback', { method: 'POST', origin, body: { project: 'requests', topic: 'Not valid!', type: 'idea', message: 'x', url: 'u', path: '/' } });
+  assert.equal(env.DB.sqlite.prepare('SELECT topic FROM feedback WHERE id = ?').get(bad.data.id).topic, null);
+
+  const byTopic = await call('/api/feedback?scope=all&project=requests&topic=approvals', { as: ADMIN });
+  assert.deepEqual(byTopic.data.items.map((i) => [i.id, i.topic]), [[id, 'approvals']]);
+  const byType = await call('/api/feedback?scope=all&project=requests&type=bug', { as: ADMIN });
+  assert.equal(byType.data.items.length, 2);
+
+  // Admins can change or clear the topic; the author can't; an invalid topic is ignored.
+  assert.equal((await call(`/api/feedback/${id}`, { method: 'PATCH', body: { topic: 'notifications' }, as: ADMIN })).data.item.topic, 'notifications');
+  assert.equal((await call(`/api/feedback/${id}`, { method: 'PATCH', body: { topic: 'Bad topic!' }, as: ADMIN })).status, 400);
+  assert.equal((await call(`/api/feedback/${id}`, { method: 'PATCH', body: { topic: null }, as: ADMIN })).data.item.topic, null);
+  assert.equal((await call(`/api/feedback/${id}`, { method: 'PATCH', body: { topic: 'approvals' } })).status, 400);
+
+  const csv = await worker.fetch(new Request(BASE + '/api/export.csv', { headers: { cookie: `yondr_session=${await session(ADMIN)}` } }), env);
+  assert.match((await csv.text()).split('\r\n')[0], /,"?topic"?$/);
 });

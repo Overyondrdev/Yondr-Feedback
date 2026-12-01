@@ -12,6 +12,17 @@
   var PROJECTS = { v1: 'V1', v2: 'V2', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards' };
   function projectName(p) { return PROJECTS[p] || p; }
   function projectOf(i) { return i.project || i.site; }
+  // A tool's own names for the types and its topics ("Which part?"), as the widget shows them (PROFILES in
+  // public/widget.js; keep the two in step). The stored type is always one of TYPES.
+  var PROJECT_TYPES = { requests: { bug: 'Something\u2019s broken', design: 'Hard to use', content: 'Wording or help', idea: 'Idea or improvement' } };
+  var TOPICS = {
+    requests: { lists: 'Home, my requests & search', 'new-request': 'New request form', 'request-types': 'Request types & questions',
+      'request-page': 'Request page & status', approvals: 'Approvals', conversation: 'Questions & comments', files: 'Files & deliverable review',
+      notifications: 'Notifications & email', queue: 'Work queue', reports: 'Reports & export', admin: 'People & routing', settings: 'Settings' },
+  };
+  function typeLabel(i) { var t = PROJECT_TYPES[projectOf(i)]; return (t && t[i.type]) || TYPES[i.type] || i.type; }
+  function typePill(i) { return h('span', { class: 'pill t', title: 'Type: ' + (TYPES[i.type] || i.type), text: typeLabel(i) }); }
+  function topicPill(i) { return i.topic ? h('span', { class: 'pill asset', title: 'Part of the tool', text: (TOPICS[projectOf(i)] || {})[i.topic] || i.topic }) : null; }
   function projectLabels(keys) { var o = {}; keys.forEach(function (k) { o[k] = projectName(k); }); return o; }
   /* yfb-spot:start (pure; tested by test/admin-spot.test.js) */
   // Where the person was: the page, the section in view when they opened the feedback panel (`section`, from
@@ -51,7 +62,7 @@
 
   var S = {
     me: null, view: (location.hash.replace('#', '') || 'overview'), items: [], stats: null, summary: null, admins: [],
-    filters: { q: '', status: 'new,reviewing,agreed,planned', type: '', project: '', asset: '', priority: '', assignee: '', sort: 'new' },
+    filters: { q: '', status: 'new,reviewing,agreed,planned', type: '', project: '', topic: '', asset: '', priority: '', assignee: '', sort: 'new' },
     openId: null, detail: null, lastSync: null, internal: false, generating: false,
     errors: null, errorFilters: { project: '', days: '7' },
   };
@@ -184,7 +195,7 @@
   // ------------------------------------------------------------- data
   function query() {
     var f = S.filters, p = ['scope=all', 'sort=' + f.sort];
-    ['q', 'status', 'type', 'project', 'priority', 'assignee'].forEach(function (k) { if (f[k]) p.push(k + '=' + encodeURIComponent(f[k])); });
+    ['q', 'status', 'type', 'project', 'topic', 'priority', 'assignee'].forEach(function (k) { if (f[k]) p.push(k + '=' + encodeURIComponent(f[k])); });
     // '__none__' = feedback on pages, not on a specific asset.
     if (f.asset) p.push('asset=' + (f.asset === '__none__' ? '' : encodeURIComponent(f.asset)));
     return 'feedback?' + p.join('&');
@@ -404,7 +415,7 @@
   function filterBar() {
     var f = S.filters;
     function sel(key, label, opts) {
-      var s = h('select', { class: 'input', 'aria-label': label, onchange: function () { f[key] = s.value; loadItems().then(function () { renderMain(true); }); } });
+      var s = h('select', { class: 'input', 'aria-label': label, onchange: function () { f[key] = s.value; if (key === 'project') f.topic = ''; loadItems().then(function () { renderMain(true); }); } });
       s.appendChild(h('option', { value: '', text: label }));
       Object.keys(opts).forEach(function (k) { s.appendChild(h('option', { value: k, text: opts[k], selected: f[key] === k })); });
       return s;
@@ -420,7 +431,8 @@
     ((S.stats && S.stats.topAssets) || []).forEach(function (a) { if (!f.project || a.project === f.project) assets[a.asset] = (f.project ? '' : projectName(a.project) + ' · ') + clipWords(a.label || a.asset, 50); });
     if (f.asset && !assets[f.asset]) assets[f.asset] = f.asset;
     var t; search.addEventListener('input', function () { clearTimeout(t); t = setTimeout(function () { f.q = search.value.trim(); loadItems().then(function () { renderMain(true); var s2 = mainEl.querySelector('.search'); if (s2) { s2.focus(); s2.setSelectionRange(s2.value.length, s2.value.length); } }); }, 250); });
-    return h('div', { class: 'toolbar' }, [search, statusSel, sel('type', 'Any type', TYPES), sel('project', 'All projects', projectLabels(known)), sel('asset', 'Any asset', assets), sel('priority', 'Any priority', PRIORITY),
+    return h('div', { class: 'toolbar' }, [search, statusSel, sel('type', 'Any type', TYPES), sel('project', 'All projects', projectLabels(known)),
+      TOPICS[f.project] ? sel('topic', 'Any part', TOPICS[f.project]) : null, sel('asset', 'Any asset', assets), sel('priority', 'Any priority', PRIORITY),
       owner,
       sel('sort', 'Sort', { new: 'Newest', updated: 'Recently active', votes: 'Most agreed', discussed: 'Most discussed', priority: 'Priority', old: 'Oldest' })]);
   }
@@ -435,8 +447,8 @@
       list.appendChild(h('div', { class: 'itw' + (S.openId === i.id ? ' sel' : '') }, [h('button', { class: 'it', type: 'button', 'data-id': i.id, onclick: function () { openItem(i.id); } }, [
         h('span', { class: 'id', text: '#' + i.id }),
         h('span', {}, [
-          h('span', { class: 'meta' }, [prioDot(i.priority), h('span', { class: 'pill t', text: TYPES[i.type] }), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
-            assetPill(i), h('span', { text: i.path }), h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) })]),
+          h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
+            assetPill(i), topicPill(i), h('span', { text: i.path }), h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) })]),
           h('p', { class: 'msg', text: i.message }),
         ]),
         h('span', { class: 'right' }, [
@@ -469,8 +481,8 @@
         api('feedback/' + id, { method: 'PATCH', body: { status: s } }).then(function () { toast('#' + id + ' moved to ' + STATUS[s]); sync(); }).catch(function (er) { toast(er.message); sync(); });
       });
       items.forEach(function (i) {
-        var t = h('div', { class: 'tile', 'data-id': i.id, draggable: 'true', role: 'button', tabindex: '0', 'aria-label': '#' + i.id + ' ' + TYPES[i.type] + ': ' + clipWords(i.message, 80), onkeydown: activate, onclick: function () { openItem(i.id); } }, [
-          h('div', { class: 'meta' }, [prioDot(i.priority), h('b', { style: 'color:var(--g)', text: '#' + i.id }), h('span', { class: 'pill t', text: TYPES[i.type] }), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), assetPill(i)]),
+        var t = h('div', { class: 'tile', 'data-id': i.id, draggable: 'true', role: 'button', tabindex: '0', 'aria-label': '#' + i.id + ' ' + typeLabel(i) + ': ' + clipWords(i.message, 80), onkeydown: activate, onclick: function () { openItem(i.id); } }, [
+          h('div', { class: 'meta' }, [prioDot(i.priority), h('b', { style: 'color:var(--g)', text: '#' + i.id }), typePill(i), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), assetPill(i), topicPill(i)]),
           h('p', { class: 'msg', text: i.message }),
           h('div', { class: 'meta' }, [h('span', { text: i.path }), h('span', { class: 'cnt', style: 'margin-left:auto', html: ICONS.chat + i.comment_count + ' · ' + (i.score > 0 ? '+' : '') + i.score }), i.assignee ? avatar(i.assignee) : null]),
         ]);
@@ -651,6 +663,7 @@
     body.appendChild(h('div', { class: 'controls' }, [
       select('status', 'Status', STATUS, i.status), select('priority', 'Priority', PRIORITY, i.priority),
       select('type', 'Type', TYPES, i.type), h('label', {}, ['Owner', ownerField]),
+      TOPICS[projectOf(i)] ? select('topic', 'Part', Object.assign({ '': 'Not set' }, TOPICS[projectOf(i)]), i.topic || '') : null,
     ]));
 
     // Tags
@@ -663,7 +676,7 @@
 
     body.appendChild(whereLine(i));
     body.appendChild(h('div', { class: 'message' }, [
-      h('div', { class: 'by' }, [avatar(i.author_email), h('b', { text: name(i.author_email) }), h('span', { text: '· ' + ago(i.created_at) }), h('span', { class: 'pill t', text: TYPES[i.type] }), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), assetPill(i)]),
+      h('div', { class: 'by' }, [avatar(i.author_email), h('b', { text: name(i.author_email) }), h('span', { text: '· ' + ago(i.created_at) }), typePill(i), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), assetPill(i), topicPill(i)]),
       i.message,
     ]));
 

@@ -25,6 +25,10 @@ export function cleanAsset(v) {
   return a || null;
 }
 
+// A topic is the part of a tool the feedback is about, chosen in the widget (e.g. Marketing requests: `approvals`,
+// `new-request`). Optional; an id like a project id. Topic names live in public/widget.js and public/admin.js.
+export const cleanTopic = cleanProject;
+
 // The part of the page the person was looking at (widget `context.section`, captured when the panel opened). Only
 // the known fields, clipped; anything else is dropped. Returns null when nothing useful is left.
 const int = (v) => (Number.isFinite(+v) ? Math.max(-1e7, Math.min(1e7, Math.round(+v))) : null);
@@ -95,6 +99,7 @@ async function createFeedback(req, env, user, ctx) {
   const project = cleanProject(b.project) || cleanProject(b.site) || 'general';
   const asset = cleanAsset(b.asset);
   const assetLabel = asset ? cleanAsset(b.assetLabel) : null;
+  const topic = cleanTopic(b.topic);
   // The section the person was looking at arrives as `context.section` (widgets from 2026-12; older ones don't send
   // it). It is stored on its own, cleaned, in `section_json`.
   const context = b.context && typeof b.context === 'object' && !Array.isArray(b.context) ? { ...b.context } : {};
@@ -102,9 +107,9 @@ async function createFeedback(req, env, user, ctx) {
   delete context.section;
   const ts = now();
   const res = await env.DB.prepare(`INSERT INTO feedback (created_at, updated_at, author_email, site, project, asset, asset_label, url, path,
-      page_title, type, priority, status, title, message, tags, context, section_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, '[]', ?, ?) RETURNING id`)
+      page_title, type, priority, status, title, message, tags, context, section_json, topic) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, '[]', ?, ?, ?) RETURNING id`)
     .bind(ts, ts, user.email, project, project, asset, assetLabel, clip(b.url, 2000), clip(b.path, 1000), clip(b.pageTitle, 300), type, priority,
-      clip(b.title, 200) || null, clip(b.message, 10000), JSON.stringify(context).slice(0, 20000), section ? JSON.stringify(section) : null).first();
+      clip(b.title, 200) || null, clip(b.message, 10000), JSON.stringify(context).slice(0, 20000), section ? JSON.stringify(section) : null, topic).first();
   const id = res.id;
   const shots = (Array.isArray(b.screenshots) ? b.screenshots : []).slice(0, MAX_SHOTS);
   let n = 0;
@@ -118,7 +123,7 @@ async function createFeedback(req, env, user, ctx) {
     n++;
   }
   if (n) await env.DB.prepare('UPDATE feedback SET attachment_count = ? WHERE id = ?').bind(n, id).run();
-  await log(env.DB, id, user.email, 'created', { type, priority, screenshots: n, project, ...(asset ? { asset } : {}) });
+  await log(env.DB, id, user.email, 'created', { type, priority, screenshots: n, project, ...(asset ? { asset } : {}), ...(topic ? { topic } : {}) });
   // Yondr Ops: auto-fix triage (+ an alert if critical). In the background; no personal data (src/ops.js).
   if (env.OPS_INGEST_TOKEN) {
     const created = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
@@ -141,6 +146,8 @@ async function listFeedback(url, env, user, isAdmin) {
   // `site` is the old name of `project` and still works as a filter.
   const projects = (q.get('project') || q.get('site') || '').split(',').map(cleanProject).filter(Boolean);
   if (projects.length) { where.push(`COALESCE(f.project, f.site) IN (${projects.map(() => '?').join(',')})`); args.push(...projects); }
+  const topics = (q.get('topic') || '').split(',').map(cleanTopic).filter(Boolean);
+  if (topics.length) { where.push(`f.topic IN (${topics.map(() => '?').join(',')})`); args.push(...topics); }
   if (q.has('asset')) {
     const asset = cleanAsset(q.get('asset'));
     if (asset) { where.push('f.asset = ?'); args.push(asset); } else where.push('f.asset IS NULL');
@@ -189,13 +196,15 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx) {
   const args = [];
   const changes = {};
   const own = fb.author_email === user.email;
-  const editable = isAdmin ? ['status', 'priority', 'type', 'assignee', 'tags', 'title', 'message'] : own && fb.status === 'new' ? ['message', 'title', 'type', 'priority'] : [];
+  const editable = isAdmin ? ['status', 'priority', 'type', 'topic', 'assignee', 'tags', 'title', 'message'] : own && fb.status === 'new' ? ['message', 'title', 'type', 'priority'] : [];
   for (const k of editable) {
     if (!(k in b)) continue;
     let v = b[k];
     if (k === 'status' && !STATUSES.includes(v)) continue;
     if (k === 'priority' && !PRIORITIES.includes(v)) continue;
     if (k === 'type' && !TYPES.includes(v)) continue;
+    if (k === 'topic') v = v ? cleanTopic(v) : null;
+    if (k === 'topic' && b[k] && !v) continue;
     if (k === 'assignee') v = v ? String(v).toLowerCase().slice(0, 200) : null;
     if (k === 'tags') v = JSON.stringify((Array.isArray(v) ? v : []).map((t) => clip(t, 40).trim()).filter(Boolean).slice(0, 12));
     if (k === 'message' || k === 'title') v = clip(v, k === 'message' ? 10000 : 200);
@@ -374,7 +383,7 @@ async function admins(req, env, user, role) {
 
 async function exportCsv(env) {
   const { results } = await env.DB.prepare('SELECT * FROM feedback ORDER BY id').all();
-  const cols = ['id', 'created_at', 'author_email', 'project', 'asset', 'asset_label', 'path', 'url', 'type', 'priority', 'status', 'assignee', 'score', 'comment_count', 'attachment_count', 'title', 'message', 'tags', 'section'];
+  const cols = ['id', 'created_at', 'author_email', 'project', 'asset', 'asset_label', 'path', 'url', 'type', 'priority', 'status', 'assignee', 'score', 'comment_count', 'attachment_count', 'title', 'message', 'tags', 'section', 'topic'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const csv = [cols.join(','), ...results.map(row).map((r) => cols.map((c) => esc(c === 'tags' ? JSON.stringify(r.tags) : c === 'section' ? (r.section && (r.section.heading || r.section.id)) || '' : r[c])).join(','))].join('\r\n');
   return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="yondr-feedback-${now().slice(0, 10)}.csv"` } });

@@ -35,6 +35,41 @@ Known projects: `v1`, `v2`, `portal` (website), `ads` (ad library), `requests` (
 (Christmas cards). Any other id works; the admin shows it as is (add a friendly name in `PROJECTS` in
 `public/admin.js` and `PROJECT_NAMES` in `public/widget.js`).
 
+### Options per project
+
+A project can have its own options in `PROFILES` in `public/widget.js` (pure, tested by
+`test/widget-profiles.test.js`); every other project gets the default form unchanged:
+- **Type labels**: its own names and hints for the seven types. The **stored** value is always one of `bug`,
+  `design`, `content`, `idea`, `question`, `praise`, `other`, so the admin's filters and Yondr Ops (auto-fix looks only
+  at `bug`) work as before. The admin shows the project's names too (`PROJECT_TYPES` in `public/admin.js`).
+- **Topics** ("Which part?"): an optional select, preselected from the page's route until the person changes it, stored
+  as `topic` (an id like `approvals`). Names in `TOPICS` in `public/admin.js` (keep in step; the test checks). The
+  Inbox has a topic filter when a project with topics is selected, and admins can change an item's topic.
+- **`private: true`**, for tools whose pages show confidential content: the feedback records only the route. `url` and
+  `path` without query string or fragment, `pageTitle` = the screen's name from the route (not `document.title`), no
+  headings or section trail, no text of a pointed-at element, no ids holding an email address, the referrer without
+  query string. What the person types and the screenshots they choose to add are sent as always.
+
+#### Marketing requests (`data-project="requests"`)
+
+| Shown in the widget | Stored type |
+| --- | --- |
+| Something's broken | `bug` (the only one auto-fix looks at) |
+| Hard to use | `design` |
+| Wording or help | `content` |
+| Idea or improvement | `idea` |
+| Question | `question` |
+| Love it | `praise` |
+| Other | `other` |
+
+**Which part of the portal?** (`topic`; preselected from the screen): Home, my requests & search (`lists`; `/`,
+`/requests`) · New request form (`new-request`; `/new…`, `/requests/MR-n/edit`) · Request types & questions
+(`request-types`) · Request page & status (`request-page`; `/requests/MR-n`) · Approvals (`approvals`; `/approvals`) ·
+Questions & comments (`conversation`) · Files & deliverable review (`files`) · Notifications & email
+(`notifications`) · Work queue (`queue`; `/queue`) · Reports & export (`reports`; `/reports`) · People & routing
+(`admin`; `/admin…`) · Settings (`settings`; `/settings`) · or *Not sure / the whole portal* (no topic). It is private:
+the page title sent is the screen ("Request MR-311", "Approvals"), never a request's title or contents.
+
 ### Feedback on one asset, without JavaScript
 
 Any element with `data-yfb-open` opens the panel; `data-yfb-asset` (+ `data-yfb-asset-label`, `data-yfb-type`) makes
@@ -62,7 +97,8 @@ YondrFeedback.project();                       // current project id
 
 - `open({ asset })` applies while the panel is open; when it closes, the page's default asset (from `data-asset` or
   `setAsset`) is back. `setAsset` changes that default, e.g. when a single-page app shows another item.
-- `type` preselects one of `bug`, `design`, `content`, `idea`, `question`, `praise`, `other`.
+- `type` preselects one of `bug`, `design`, `content`, `idea`, `question`, `praise`, `other` (the stored values; a
+  project's own labels for them are under *Options per project*).
 
 ### React (or any single-page app)
 
@@ -166,7 +202,7 @@ Every page that embeds the widget also reports its own JavaScript errors (`windo
 ## Admin
 
 https://feedback.overyondrdev.com/admin (`/` redirects there). Overview (KPIs, AI summary, pipeline, by project, pages
-and assets with most feedback, activity), Inbox (filters: search, status, type, **project**, **asset**, priority,
+and assets with most feedback, activity), Inbox (filters: search, status, type, **project**, **topic** (projects with topics), **asset**, priority,
 owner, sort; each item shows **Page: title (path, project) · Section: heading** and **Open at this spot**), Board (drag between statuses), Themes & summary (Workers AI), Errors (browser errors from embedding
 pages, by project and page), People & access, CSV export.
 
@@ -226,7 +262,7 @@ subjective, and can revert a fix.
 
 | Table | What |
 | --- | --- |
-| `feedback` | One item: `author_email`, `project`, `asset`, `asset_label`, `url`, `path`, `page_title`, `type`, `priority`, `status`, `title`, `message`, `assignee`, `tags` (JSON), `context` (JSON: viewport, scroll, browser, pinned element), `section_json` (JSON: the section in view, see *Where on the page*; NULL on older rows), `score`, `comment_count`, `attachment_count`. `site` is the legacy name of `project` (kept equal to it). |
+| `feedback` | One item: `author_email`, `project`, `asset`, `asset_label`, `topic` (part of the tool, see *Options per project*; NULL if none), `url`, `path`, `page_title`, `type`, `priority`, `status`, `title`, `message`, `assignee`, `tags` (JSON), `context` (JSON: viewport, scroll, browser, pinned element), `section_json` (JSON: the section in view, see *Where on the page*; NULL on older rows), `score`, `comment_count`, `attachment_count`. `site` is the legacy name of `project` (kept equal to it). |
 | `attachments` | Screenshot metadata; the image is in KV under `shot/<id>` |
 | `comments` | Replies; `internal = 1` = admin-only note |
 | `votes` | Agree (+1) / disagree (−1) per admin |
@@ -240,7 +276,8 @@ subjective, and can revert a fix.
 (new nullable columns via `ADDED_COLUMNS`, `CREATE … IF NOT EXISTS`); `migrations/` documents the same SQL.
 The 2026-11 upgrade added `project`, `asset`, `asset_label` and backfilled `project` from `site`; browser-error
 reporting added the three `client_error*` tables (`migrations/0003_client_errors.sql`); 2026-12 added
-`feedback.section_json` (`migrations/0004_section.sql`).
+`feedback.section_json` (`migrations/0004_section.sql`) and the nullable `feedback.topic`
+(`migrations/0005_topic.sql`).
 
 ## API
 
@@ -249,8 +286,8 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | Method + path | Who | What |
 | --- | --- | --- |
 | `GET me` | anyone | `{ email, role, isAdmin }` |
-| `GET feedback?scope=mine\|all&project=&asset=&status=&type=&priority=&assignee=&author=&path=&q=&sort=&limit=` | anyone (`all` = admins) | List. `asset=` (empty) = page feedback only; `site=` still works as `project=` |
-| `POST feedback` | anyone | `{ project, asset?, assetLabel?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json` |
+| `GET feedback?scope=mine\|all&project=&topic=&asset=&status=&type=&priority=&assignee=&author=&path=&q=&sort=&limit=` | anyone (`all` = admins) | List. `asset=` (empty) = page feedback only; `site=` still works as `project=` |
+| `POST feedback` | anyone | `{ project, asset?, assetLabel?, topic?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json`. `topic` is optional (an id; anything else is stored as none) |
 | `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
 | `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote |
 | `GET attachments/:id` | author or admin | Screenshot image |
