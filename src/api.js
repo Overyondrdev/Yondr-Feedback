@@ -25,6 +25,30 @@ export function cleanAsset(v) {
   return a || null;
 }
 
+// The part of the page the person was looking at (widget `context.section`, captured when the panel opened). Only
+// the known fields, clipped; anything else is dropped. Returns null when nothing useful is left.
+const int = (v) => (Number.isFinite(+v) ? Math.max(-1e7, Math.min(1e7, Math.round(+v))) : null);
+const text = (v, n) => { const t = String(v ?? '').replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); return t || null; };
+export function cleanSection(v) {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const out = {
+    id: text(v.id, 200),
+    heading: text(v.heading, 120),
+    selector: text(v.selector, 500),
+    tag: text(v.tag, 20),
+    index: int(v.index),
+    count: int(v.count),
+    trail: (Array.isArray(v.trail) ? v.trail : []).map((t) => text(t, 120)).filter(Boolean).slice(0, 6),
+    offset: int(v.offset),
+    scroll: v.scroll && typeof v.scroll === 'object' ? { x: int(v.scroll.x) ?? 0, y: int(v.scroll.y) ?? 0 } : null,
+    viewport: v.viewport && typeof v.viewport === 'object' ? { w: int(v.viewport.w), h: int(v.viewport.h) } : null,
+    at: ['open', 'submit', 'pin'].includes(v.at) ? v.at : null,
+  };
+  if (!out.id && !out.heading && !out.selector && !out.scroll) return null;
+  for (const k of Object.keys(out)) if (out[k] == null || (Array.isArray(out[k]) && !out[k].length)) delete out[k];
+  return out;
+}
+
 const now = () => new Date().toISOString();
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
@@ -38,7 +62,10 @@ async function log(db, feedbackId, actor, action, detail = {}) {
 
 function row(r) {
   if (!r) return r;
-  return { ...r, project: r.project || r.site, tags: JSON.parse(r.tags || '[]'), context: JSON.parse(r.context || '{}') };
+  const { section_json: sectionJson, ...rest } = r;
+  let section = null;
+  try { section = sectionJson ? JSON.parse(sectionJson) : null; } catch { section = null; }
+  return { ...rest, project: r.project || r.site, tags: JSON.parse(r.tags || '[]'), context: JSON.parse(r.context || '{}'), section };
 }
 
 function dataUrlToBytes(dataUrl) {
@@ -68,11 +95,16 @@ async function createFeedback(req, env, user, ctx) {
   const project = cleanProject(b.project) || cleanProject(b.site) || 'general';
   const asset = cleanAsset(b.asset);
   const assetLabel = asset ? cleanAsset(b.assetLabel) : null;
+  // The section the person was looking at arrives as `context.section` (widgets from 2026-12; older ones don't send
+  // it). It is stored on its own, cleaned, in `section_json`.
+  const context = b.context && typeof b.context === 'object' && !Array.isArray(b.context) ? { ...b.context } : {};
+  const section = cleanSection(context.section);
+  delete context.section;
   const ts = now();
   const res = await env.DB.prepare(`INSERT INTO feedback (created_at, updated_at, author_email, site, project, asset, asset_label, url, path,
-      page_title, type, priority, status, title, message, tags, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, '[]', ?) RETURNING id`)
+      page_title, type, priority, status, title, message, tags, context, section_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'new', ?, ?, '[]', ?, ?) RETURNING id`)
     .bind(ts, ts, user.email, project, project, asset, assetLabel, clip(b.url, 2000), clip(b.path, 1000), clip(b.pageTitle, 300), type, priority,
-      clip(b.title, 200) || null, clip(b.message, 10000), JSON.stringify(b.context || {}).slice(0, 20000)).first();
+      clip(b.title, 200) || null, clip(b.message, 10000), JSON.stringify(context).slice(0, 20000), section ? JSON.stringify(section) : null).first();
   const id = res.id;
   const shots = (Array.isArray(b.screenshots) ? b.screenshots : []).slice(0, MAX_SHOTS);
   let n = 0;
@@ -342,9 +374,9 @@ async function admins(req, env, user, role) {
 
 async function exportCsv(env) {
   const { results } = await env.DB.prepare('SELECT * FROM feedback ORDER BY id').all();
-  const cols = ['id', 'created_at', 'author_email', 'project', 'asset', 'asset_label', 'path', 'url', 'type', 'priority', 'status', 'assignee', 'score', 'comment_count', 'attachment_count', 'title', 'message', 'tags'];
+  const cols = ['id', 'created_at', 'author_email', 'project', 'asset', 'asset_label', 'path', 'url', 'type', 'priority', 'status', 'assignee', 'score', 'comment_count', 'attachment_count', 'title', 'message', 'tags', 'section'];
   const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = [cols.join(','), ...results.map(row).map((r) => cols.map((c) => esc(c === 'tags' ? JSON.stringify(r.tags) : r[c])).join(','))].join('\r\n');
+  const csv = [cols.join(','), ...results.map(row).map((r) => cols.map((c) => esc(c === 'tags' ? JSON.stringify(r.tags) : c === 'section' ? (r.section && (r.section.heading || r.section.id)) || '' : r[c])).join(','))].join('\r\n');
   return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="yondr-feedback-${now().slice(0, 10)}.csv"` } });
 }
 

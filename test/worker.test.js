@@ -199,3 +199,58 @@ test('people only see their own feedback; admins see everything', async () => {
   const admin = await call(`/api/feedback/${a.data.id}`, { as: ADMIN });
   assert.equal(admin.status, 200);
 });
+
+test('the section in view is stored when the widget sends it, and is optional (older widgets)', async () => {
+  const section = {
+    id: 'how-it-works', heading: '  How   it works ', selector: '#how-it-works', tag: 'section', index: 3, count: 7,
+    trail: ['Yondr', 'How it works', 'x'.repeat(500)], offset: 120, scroll: { x: 0, y: 2140.6 }, viewport: { w: 1280, h: 800 },
+    at: 'open', value: 'typed text that must not be kept', evil: { nested: true },
+  };
+  const withSection = await call('/api/feedback', { method: 'POST', origin: 'https://v1.overyondrdev.com', body: {
+    project: 'v1', type: 'design', message: 'Too much space here', url: 'https://v1.overyondrdev.com/', path: '/', pageTitle: 'Home',
+    context: { viewport: { w: 1280, h: 800 }, scroll: { x: 0, y: 2140 }, section },
+  } });
+  assert.equal(withSection.status, 201);
+  const old = await call('/api/feedback', { method: 'POST', origin: 'https://v1.overyondrdev.com', body: {
+    project: 'v1', type: 'bug', message: 'From an old widget', url: 'https://v1.overyondrdev.com/about', path: '/about', pageTitle: 'About',
+    context: { viewport: { w: 375, h: 700 }, scroll: { x: 0, y: 900 } },
+  } });
+  assert.equal(old.status, 201);
+  const noContext = await call('/api/feedback', { method: 'POST', body: { project: 'v1', message: 'No context at all', url: 'u', path: '/' } });
+  assert.equal(noContext.status, 201);
+
+  const detail = await call(`/api/feedback/${withSection.data.id}`);
+  const s = detail.data.item.section;
+  assert.equal(s.heading, 'How it works');
+  assert.equal(s.id, 'how-it-works');
+  assert.equal(s.selector, '#how-it-works');
+  assert.deepEqual([s.index, s.count, s.offset, s.at], [3, 7, 120, 'open']);
+  assert.deepEqual(s.scroll, { x: 0, y: 2141 });
+  assert.equal(s.trail.length, 3);
+  assert.equal(s.trail[2].length, 120);
+  assert.ok(!('value' in s) && !('evil' in s), 'unknown fields are dropped');
+  assert.ok(!('section' in detail.data.item.context), 'kept once, in `section`');
+  assert.ok(!('section_json' in detail.data.item));
+  assert.deepEqual(detail.data.item.context.scroll, { x: 0, y: 2140 });
+
+  const list = await call('/api/feedback?scope=all', { as: ADMIN });
+  const byMsg = Object.fromEntries(list.data.items.map((i) => [i.message, i]));
+  assert.equal(byMsg['Too much space here'].section.heading, 'How it works');
+  assert.equal(byMsg['From an old widget'].section, null);
+  assert.equal(byMsg['No context at all'].section, null);
+  assert.equal(byMsg['Old V1 feedback'].section, null, 'rows from before the upgrade read as no section');
+
+  const csv = await call('/api/export.csv', { as: ADMIN });
+  const text = await csv.res.text();
+  assert.match(text.split('\r\n')[0], /,"?section"?$|,section$/);
+  assert.match(text, /"How it works"/);
+});
+
+test('a malformed section is ignored, never fails the submission', async () => {
+  for (const section of ['a string', 42, ['x'], { nothing: 'useful' }, null]) {
+    const r = await call('/api/feedback', { method: 'POST', body: { project: 'v1', message: 'm', url: 'u', path: '/', context: { section } } });
+    assert.equal(r.status, 201);
+    const d = await call(`/api/feedback/${r.data.id}`);
+    assert.equal(d.data.item.section, null);
+  }
+});
