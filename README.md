@@ -206,6 +206,8 @@ https://feedback.overyondrdev.com/admin (`/` redirects there). Overview (KPIs, A
 and assets with most feedback, activity), Inbox (filters: search, status, type, **project**, **topic** (projects with topics), **asset**, priority,
 owner, sort; each item shows **Page: title (path, project) · Section: heading** and **Open at this spot**), Board (drag between statuses), Themes & summary (Workers AI), Errors (browser errors from embedding
 pages, by project and page), People & access, CSV export.
+Left navigation (collapses behind **Menu** in a sticky header on phones, like Yondr Ops). The admin and the widget
+follow the platform's shared look, [Yondr UI](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/handbook/13-design-system.md).
 
 Each item's details show the **Section** (heading, heading trail, "Section 3 of 7", when it was taken, CSS path) and
 an **Open at this spot** link: the pinned element when there is one, else the section (id + selector), with the scroll

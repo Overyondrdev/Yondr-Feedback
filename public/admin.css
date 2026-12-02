@@ -9,6 +9,8 @@
   --paper: #fafbf7; --card: #ffffff; --line: #d3d6c8; --muted: #4f6b35; --mist: #e7ecdf; --sage: #9dae7e;
   --serif: 'Fraunces', Georgia, serif; --sans: 'Inter Tight', Arial, sans-serif;
   --r: 16px; --ease: cubic-bezier(.2, .7, .2, 1);
+  /* Yondr UI (overyondr-website-v1 docs/handbook/13-design-system.md): one set for every portal. */
+  --danger: #a3311f; --danger-bg: #fbe4df; --control-h: 40px;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -16,7 +18,7 @@ body { font: 400 14px/1.5 var(--sans); color: var(--ob); background: var(--paper
 button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--g); }
-:focus-visible { outline: 2.5px solid var(--g); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--g); outline-offset: 2px; }
 /* On dark green surfaces the green ring disappears: use lichen there. */
 .side :focus-visible, .summary :focus-visible, .denied :focus-visible, .kpi.accent :focus-visible { outline-color: var(--l); }
 .boot { height: 100vh; display: grid; place-items: center; align-content: center; gap: 20px; }
@@ -26,9 +28,16 @@ a { color: var(--g); }
 /* Layout */
 .app { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-height: 100vh; }
 .side { position: sticky; top: 0; height: 100vh; background: var(--g); color: var(--ow); display: flex; flex-direction: column; padding: 22px 16px; }
-.side .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 22px; text-decoration: none; color: inherit; }
-.side .brand img { width: 84px; }
-.side .brand span { font-size: 11px; letter-spacing: .16em; text-transform: uppercase; color: rgba(244,249,209,.65); padding-left: 10px; border-left: 1px solid rgba(244,249,209,.2); }
+/* Brand block (Yondr UI, handbook 13): logo → Dev Portal home, label → this tool's home. */
+.side .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.side .menu { display: none; background: transparent; color: var(--ow); border-color: rgba(244,249,209,.3); }
+.side .menu:hover { background: rgba(244,249,209,.07); border-color: var(--ow); }
+.side .brand { display: flex; align-items: center; gap: 12px; padding: 0 8px 22px; }
+.side .brand a { color: inherit; text-decoration: none; }
+.side .brand .logo { display: inline-flex; }
+.side .brand img { width: 104px; display: block; }
+.side .brand .home { font-size: 12px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--sage); padding-left: 12px; border-left: 1px solid rgba(244,249,209,.2); }
+.side .brand .home:hover { color: var(--l); }
 .nav { display: grid; gap: 2px; }
 .nav button { display: flex; align-items: center; gap: 12px; border: 0; background: transparent; color: rgba(244,249,209,.78); padding: 10px 12px; border-radius: 12px; text-align: left; font-weight: 600; }
 .nav button:hover { background: rgba(244,249,209,.07); color: var(--ow); }
@@ -49,15 +58,17 @@ a { color: var(--g); }
 .live i { width: 8px; height: 8px; border-radius: 50%; background: #3f9a1c; box-shadow: 0 0 0 3px rgba(63,154,28,.18); }
 
 /* Buttons & inputs */
-.btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); background: var(--card); color: var(--g); border-radius: 12px; padding: 9px 14px; font-weight: 600; text-decoration: none; transition: border-color .15s, transform .15s; }
-.btn:hover { border-color: rgba(28,48,11,.35); }
-.btn.primary { background: var(--g); color: var(--l); border-color: var(--g); }
-.btn.primary:hover { transform: translateY(-1px); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--control-h); border: 1.5px solid var(--line); background: var(--card); color: var(--g); border-radius: 999px; padding: 0 16px; font: 700 15px/1.2 var(--sans); white-space: nowrap; text-decoration: none; transition: border-color .15s, transform .15s; }
+.btn:hover { border-color: var(--g); background: var(--mist); }
+.btn.primary { background: var(--g); color: var(--ow); border-color: var(--g); }
+.btn.primary:hover { background: var(--g2); border-color: var(--g2); }
 .btn.lichen { background: var(--l); color: var(--g); border-color: var(--l); }
-.btn.danger { color: #a3311f; }
+.btn.lichen:hover { background: #e6ff99; border-color: #e6ff99; }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover { border-color: var(--danger); background: var(--danger-bg); }
 .btn[disabled] { opacity: .5; cursor: not-allowed; transform: none; }
-.input, select.input { border: 1px solid var(--line); background: var(--card); border-radius: 12px; padding: 9px 12px; min-width: 0; }
-.input:focus { outline: 0; border-color: var(--g); box-shadow: 0 0 0 3px rgba(218,255,107,.6); }
+.input, select.input { min-height: var(--control-h); border: 1.5px solid var(--line); background: var(--card); border-radius: 10px; padding: 8px 12px; min-width: 0; }
+.input:focus { outline: 0; border-color: var(--g); box-shadow: 0 0 0 3px rgba(218,255,107,.7); }
 /* Custom arrow: the browser's own sits against the rounded border and gets clipped. */
 select.input { padding-right: 46px; -webkit-appearance: none; appearance: none; cursor: pointer;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%231c300b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 18px center; background-size: 12px 8px; }
@@ -118,7 +129,7 @@ textarea.input { width: 100%; resize: vertical; min-height: 84px; }
 
 /* Inbox */
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
-.toolbar .search { flex: 1 1 240px; }
+.toolbar .search { flex: 1 1 240px; border-radius: 999px; padding-left: 16px; }
 .seg { display: inline-flex; padding: 3px; border-radius: 12px; background: rgba(28,48,11,.07); }
 .seg button { border: 0; background: transparent; border-radius: 9px; padding: 6px 12px; font-weight: 600; color: rgba(28,48,11,.7); }
 .seg button[aria-pressed="true"] { background: var(--card); color: var(--g); box-shadow: 0 1px 3px rgba(0,0,0,.1); }
@@ -244,13 +255,19 @@ textarea.input { width: 100%; resize: vertical; min-height: 84px; }
 @media (max-width: 1100px) { .two, .three { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 860px) {
   .app { grid-template-columns: 1fr; }
-  .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px; }
-  .side .brand { padding: 0 8px 0 0; } .nav { display: flex; flex-wrap: wrap; } .side .spacer, .side .me { display: none; }
+  /* Phones: the sidebar becomes a compact sticky header; sections open from the Menu button (same as Yondr Ops).
+     z-index: above content, below the drawer (40+), toasts (70) and the skip link; dialogs use the top layer. */
+  .side { position: sticky; top: 0; z-index: 30; height: auto; padding: 10px 12px; border-bottom: 1px solid rgba(244,249,209,.14); box-shadow: 0 6px 18px -12px rgba(0,0,0,.45); }
+  .side.open { max-height: 100vh; max-height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+  .side .brand { padding: 0; } .side .brand img { width: 88px; } .side .brand .home { font-size: 11px; padding-left: 10px; }
+  .side .menu { display: inline-flex; }
+  .side .nav, .side .spacer, .side .me { display: none; }
+  .side.open .nav { display: grid; margin-top: 10px; }
   .controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .it { grid-template-columns: 44px minmax(0, 1fr); } .it .right { grid-column: 2; }
   .itw > .where { padding-left: 72px; } .where .spot { margin-left: 0; min-height: 32px; }
   .nav button { min-height: 44px; }
-  .side .me { display: flex; flex-basis: 100%; gap: 16px; padding: 10px 12px 2px; font-size: 13px; }
+  .side.open .me { display: flex; flex-wrap: wrap; gap: 16px; padding: 10px 12px 2px; font-size: 13px; }
   .side .me .who-label, .side .me b { display: none; }
   .toolbar .input:not(.search) { flex: 1 1 150px; }
 }
