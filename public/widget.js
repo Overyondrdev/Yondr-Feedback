@@ -559,7 +559,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   var state = {
     open: false, tab: 'new', type: store.get('draft:type', 'idea'), priority: 'normal',
     asset: defaultAsset, message: '', shots: [], pin: null, section: null, sending: false,
-    me: null, items: null, detail: null, filter: 'page', hidden: store.get('hidden', false), error: '',
+    me: null, items: null, detail: null, filter: 'page', hidden: false, error: '',
     seen: store.get('seen', {}), lastId: null, about: store.get('draft:about', 'portal'),
     topic: null, topicPicked: false,
   };
@@ -609,16 +609,12 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       if (back && back.focus) back.focus();
     }
   }
-  if (state.hidden) launcher.classList.add('hidden');
+  store.set('hidden', false); // undo the old "Hide widget" choice saved in this browser: the tab is always available now
 
   document.addEventListener('keydown', function (e) {
     if (e.altKey && e.shiftKey && (e.key === 'F' || e.key === 'f' || e.code === 'KeyF')) {
       e.preventDefault();
-      state.hidden = !state.hidden && !state.open;
-      store.set('hidden', state.hidden);
-      if (state.open) toggle(false);
-      launcher.classList.toggle('hidden', state.hidden);
-      if (!state.hidden) toggle(true);
+      toggle(!state.open); // keyboard shortcut: open or close the feedback panel
     }
   });
   panel.addEventListener('keydown', function (e) { if (e.key === 'Escape') toggle(false); });
@@ -1040,14 +1036,14 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     if (!headEl) return;
     headEl.innerHTML = '';
     var n = state.items ? state.items.length : 0;
-    var minBtn = el('button', { class: 'icon-btn', 'aria-label': 'Minimise', title: 'Minimise (Esc)', html: ICON.min, onclick: function () { toggle(false); } });
-    var hideBtn = el('button', { class: 'icon-btn', 'aria-label': 'Hide widget', title: 'Hide the widget (Alt+Shift+F to bring it back)', html: ICON.close,
-      onclick: function () { state.hidden = true; store.set('hidden', true); toggle(false); launcher.classList.add('hidden'); toast('Feedback hidden · press Alt+Shift+F to bring it back'); } });
+    // Closing only closes the panel: the Feedback tab stays on the side of the page so it can be opened again any time.
+    // (It used to have a separate "Hide widget" button that removed the tab for good, which people took for Close.)
+    var hideBtn = el('button', { class: 'icon-btn', 'aria-label': 'Close feedback', title: 'Close (Esc)', html: ICON.close, onclick: function () { toggle(false); } });
     headEl.appendChild(el('div', { class: 'top' }, [
       el('div', { class: 'brand' }, [el('img', { src: BASE + '/brand/yondr-lichen.svg', alt: 'Yondr' }), el('span', { text: 'Feedback' })]),
       el('div', { style: 'display:flex;gap:2px' }, [
         WEBSITE ? el('button', { class: 'icon-btn', 'aria-label': 'Take the tour', title: 'Take the tour', html: ICON.help, onclick: function () { toggle(false); startTour(0, false); } }) : null,
-        minBtn, hideBtn]),
+        hideBtn]),
     ]));
     var tabs = el('div', { class: 'tabs', role: 'tablist' });
     [['new', 'New feedback'], ['mine', 'My feedback']].forEach(function (t) {
