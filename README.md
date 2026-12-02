@@ -161,7 +161,8 @@ A launcher tab (or the toolbar button) opens a panel in a Shadow DOM (no style l
   a public GitHub issue; see "Yondr Ops").
 - **My feedback**: the person's items on this page/item or everywhere, status, replies from the team, reply, withdraw
   while new. A dot shows new activity.
-- Alt+Shift+F hides/shows the launcher.
+- Alt+Shift+F opens or closes the feedback panel. The **Feedback** tab on the side of the page is always there (unless the
+  page sets `data-position="none"`); closing the panel (× or Esc) never removes it.
 
 ### Where on the page (section)
 
