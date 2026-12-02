@@ -258,8 +258,16 @@
         h('span', { html: ICONS[n[0]] }), n[1], n[2] ? h('span', { class: 'n', text: n[2] }) : null,
       ]));
     });
+    navEl.id = 'nav';
+    // Yondr UI (handbook 13): the logo goes to the Dev Portal home (all portals), the label to this tool's home; on phones
+    // the sidebar is a sticky header and the sections sit behind a Menu button (same as Yondr Ops).
+    var menu = h('button', { type: 'button', class: 'btn menu', 'aria-expanded': 'false', 'aria-controls': 'nav', onclick: function () {
+      var open = !side.classList.contains('open'); side.classList.toggle('open', open); menu.setAttribute('aria-expanded', String(open));
+    } }, ['Menu']);
     var side = h('aside', { class: 'side' }, [
-      h('a', { class: 'brand', href: 'https://overyondrdev.com/' }, [h('img', { src: '/brand/yondr-lichen.svg', alt: 'Yondr' }), h('span', { text: 'Feedback' })]),
+      h('div', { class: 'top' }, [h('div', { class: 'brand' }, [
+        h('a', { class: 'logo', href: 'https://overyondrdev.com/', 'aria-label': 'Yondr Dev Portal \u2014 all portals' }, [h('img', { src: '/brand/yondr-lichen.svg', alt: '' })]),
+        h('a', { class: 'home', href: '#overview', 'aria-label': 'Feedback overview', onclick: function (e) { e.preventDefault(); go('overview'); } }, ['Feedback'])]), menu]),
       navEl,
       h('div', { class: 'spacer' }),
       h('div', { class: 'me' }, [h('span', { class: 'who-label', text: 'Signed in as' }), h('b', { text: S.me.email, title: S.me.email }), h('div', { style: 'margin-top:8px;display:flex;gap:12px' }, [
