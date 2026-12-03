@@ -383,8 +383,8 @@ type and a part and no screenshot → Ben triages it in the admin: filters, stat
 feedback and gets one email in the Outbox → a simulated verified auto-fix makes it Done with the automatic comment →
 Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it → Cy turns emails off) and permissions
 (signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session)
-and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, the shared helper from overyondr-website-v1
-`scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
+and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, a byte-identical copy of the canonical helper
+overyondr-website-v1 `scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
 screenshot of each state): every admin view, an item with a screenshot and page/section/asset context, the enlarged
 screenshot, "Admins only"; and the widget inside its Shadow DOM (`root: '#yondr-feedback'`) on the test page: the tab,
 the open panel with a screenshot, My feedback, and with `?toolbar=website` the website toolbar and the tour. It fails on
