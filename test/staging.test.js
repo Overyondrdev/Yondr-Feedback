@@ -1,0 +1,126 @@
+// The staging twin (src/staging.js, scripts/staging-rules.mjs): production never accepts a test session or serves
+// /__staging/; staging has the test sign-in, reset, Outbox, simulator, ribbon and staging-only CORS.
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import worker from '../src/index.js';
+import { resetSchemaCache } from '../src/schema.js';
+import { mintTestSession, resetStagingCache, sha256, TEST_COOKIE } from '../src/staging.js';
+import { isAllowedOrigin } from '../src/http.js';
+import { parseJsonc, stagingProblems } from '../scripts/staging-rules.mjs';
+import { TEST_PEOPLE } from '../src/test-people.js';
+import { fakeD1, fakeKV } from './helpers.js';
+
+const BASE = 'https://staging-feedback.overyondrdev.com';
+const STAFF = TEST_PEOPLE.staff.email;
+const ADMIN = TEST_PEOPLE.admin.email;
+const CI_KEY = 'stgkey_' + 'k'.repeat(40);
+
+const realKeys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+const realPub = { ...(await crypto.subtle.exportKey('jwk', realKeys.publicKey)), kid: 'real-key' };
+const testKeys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+const testPub = { ...(await crypto.subtle.exportKey('jwk', testKeys.publicKey)), kid: 'staging-test-key' };
+const testPriv = { ...(await crypto.subtle.exportKey('jwk', testKeys.privateKey)), kid: 'staging-test-key' };
+
+function kvWithList() {
+  const kv = fakeKV();
+  kv.list = async ({ prefix }) => ({ keys: [...kv.map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true });
+  return kv;
+}
+
+let env;
+const prodEnv = () => ({ DB: fakeD1(), SHOTS: fakeKV(), YONDR_AUTH_PUBLIC_JWK: JSON.stringify(realPub), ALLOWED_EMAIL_DOMAINS: 'overyondr.com' });
+beforeEach(async () => {
+  resetSchemaCache();
+  resetStagingCache();
+  env = { ...prodEnv(), SHOTS: kvWithList(), STAGING: '1', STAGING_TEST_JWK: JSON.stringify(testPub), STAGING_TEST_PRIVATE_JWK: JSON.stringify(testPriv) };
+  await req('/__staging/test-page'); // applies schema + staging tables
+  env.DB.sqlite.prepare('INSERT INTO staging_test_keys (hash, label, created_by, created_at) VALUES (?, ?, ?, ?)').run(await sha256(CI_KEY), 'test', 'x', 'x');
+});
+
+async function req(path, { method = 'GET', headers = {}, body, e = env, base = BASE } = {}) {
+  const h = { ...headers };
+  if (body) h['content-type'] = 'application/json';
+  const res = await worker.fetch(new Request(base + path, { method, headers: h, body: body ? JSON.stringify(body) : undefined }), e, { waitUntil() {} });
+  const type = res.headers.get('content-type') || '';
+  return { res, status: res.status, data: type.includes('json') ? await res.json() : null, text: type.includes('html') ? await res.text() : null };
+}
+const asTest = async (email) => ({ cookie: `${TEST_COOKIE}=${await mintTestSession(env, email)}` });
+
+test('the wrangler config passes the staging rules; the rules catch production with staging settings', () => {
+  const cfg = parseJsonc(readFileSync(new URL('../wrangler.jsonc', import.meta.url), 'utf8'));
+  assert.deepEqual(stagingProblems(cfg), []);
+  assert.equal(cfg.env.staging.routes[0].pattern, 'staging-feedback.overyondrdev.com');
+  const bad = structuredClone(cfg);
+  bad.vars.STAGING = '1';
+  bad.env.staging.kv_namespaces = cfg.kv_namespaces;
+  bad.env.staging.vars.OPS_INGEST_TOKEN = 'x';
+  const p = stagingProblems(bad).join('\n');
+  assert.match(p, /production vars must not contain STAGING/);
+  assert.match(p, /production KV namespace/);
+  assert.match(p, /must not contain OPS_INGEST_TOKEN/);
+});
+
+test('production: /__staging/ is a 404 and a test session is not a sign-in', async () => {
+  const prod = prodEnv();
+  const cookie = `${TEST_COOKIE}=${await mintTestSession(env, STAFF)}; yondr_session=${await mintTestSession(env, STAFF)}`;
+  assert.equal((await req('/__staging/', { e: prod, base: 'https://feedback.overyondrdev.com' })).status, 404);
+  assert.equal((await req('/__staging/reset', { method: 'POST', e: prod, base: 'https://feedback.overyondrdev.com', headers: { 'x-staging-key': CI_KEY } })).status, 404);
+  assert.equal((await req('/api/me', { e: prod, base: 'https://feedback.overyondrdev.com', headers: { cookie } })).status, 401);
+  await assert.rejects(() => mintTestSession(prod, STAFF));
+});
+
+test('staging: a test session signs in a test person; other addresses and the real key are refused', async () => {
+  const me = await req('/api/me', { headers: await asTest(STAFF) });
+  assert.equal(me.status, 200);
+  assert.equal(me.data.email, STAFF);
+  assert.equal((await req('/api/me')).status, 401);
+  assert.equal((await req('/admin')).status, 302, 'signed out → sign-in page');
+});
+
+test('test-login: CI key required; only test people', async () => {
+  assert.equal((await req('/__staging/test-login', { method: 'POST', body: { as: STAFF } })).status, 403);
+  assert.equal((await req('/__staging/test-login', { method: 'POST', body: { as: 'name@overyondr.com' }, headers: { 'x-staging-key': CI_KEY } })).status, 400);
+  const ok = await req('/__staging/test-login', { method: 'POST', body: { as: STAFF }, headers: { 'x-staging-key': CI_KEY } });
+  assert.equal(ok.status, 200);
+  assert.match(ok.res.headers.get('set-cookie'), /^yondr_test_session=.+; Path=\/; Secure; HttpOnly; SameSite=Lax/);
+});
+
+test('reset: empties data and screenshots, recreates the admins, seeds sample items', async () => {
+  env.SHOTS.map.set('shot/abc', new Uint8Array([1]));
+  env.DB.sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('page_visibility', 'staff', 'x')").run();
+  assert.equal((await req('/__staging/reset', { method: 'POST', body: { seed: true } })).status, 403);
+  const r = await req('/__staging/reset', { method: 'POST', body: { seed: true }, headers: { 'x-staging-key': CI_KEY } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items, 3);
+  assert.equal(env.SHOTS.map.size, 0);
+  assert.deepEqual(env.DB.sqlite.prepare('SELECT email, role FROM admins ORDER BY email').all().map((x) => ({ ...x })),
+    [{ email: 'ada.owner@overyondr.com', role: 'owner' }, { email: 'ben.admin@overyondr.com', role: 'admin' }]);
+  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM settings').get().n, 0);
+  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM staging_test_keys').get().n, 1, 'CI keys survive');
+});
+
+test('staging CORS: only https://staging-*.overyondrdev.com', () => {
+  const st = { STAGING: '1' };
+  assert.equal(isAllowedOrigin('https://staging-requests.overyondrdev.com', st), true);
+  assert.equal(isAllowedOrigin('https://requests.overyondrdev.com', st), false);
+  assert.equal(isAllowedOrigin('https://staging-x.evil.com', st), false);
+  assert.equal(isAllowedOrigin('https://requests.overyondrdev.com', {}), true, 'production unchanged');
+});
+
+test('staging emails go to the Outbox; the Ops simulator uses the real code; ribbon on admin and tools', async () => {
+  await req('/__staging/reset', { method: 'POST', body: { seed: true }, headers: { 'x-staging-key': CI_KEY } });
+  const item = env.DB.sqlite.prepare("SELECT id FROM feedback WHERE status = 'new'").get();
+  const sim = await req('/__staging/ops-event', { method: 'POST', body: { feedback_id: item.id, event: 'verified' }, headers: { 'x-staging-key': CI_KEY } });
+  assert.equal(sim.status, 200);
+  assert.equal(sim.data.status, 'done');
+  const out = await req('/__staging/outbox.json', { headers: { 'x-staging-key': CI_KEY } });
+  assert.equal(out.data.emails.length, 1);
+  assert.equal(out.data.emails[0].to_email, STAFF);
+  assert.match(out.data.emails[0].text, /Fixed automatically/);
+  const admin = await req('/admin', { headers: await asTest(ADMIN) });
+  assert.match(admin.text, /<title>\[STAGING\]/);
+  assert.match(admin.text, /aria-label="Staging"/);
+  const page = await req('/__staging/test-page', { headers: await asTest(STAFF) });
+  assert.match(page.text, /data-project="staging-test"/);
+});

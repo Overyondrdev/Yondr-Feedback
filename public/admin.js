@@ -212,10 +212,13 @@
     if (f.asset) p.push('asset=' + (f.asset === '__none__' ? '' : encodeURIComponent(f.asset)));
     return 'feedback?' + p.join('&');
   }
-  function loadItems() { return api(query()).then(function (d) { S.items = d.items; }); }
+  // Only the newest request's answer is used: a slow refresh can't put back items a newer filter has hidden.
+  var itemsSeq = 0;
+  function loadItems() { var n = ++itemsSeq; return api(query()).then(function (d) { if (n === itemsSeq) S.items = d.items; }); }
   function loadAll() {
     return Promise.all([loadItems(), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
-      api('admins').then(function (d) { S.admins = d.admins; }), loadErrors()]).then(function () { S.lastSync = new Date(); });
+      api('admins').then(function (d) { S.admins = d.admins; }), loadErrors(),
+      api('settings').then(function (d) { S.settings = d; }).catch(function () { S.settings = null; })]).then(function () { S.lastSync = new Date(); });
   }
   function loadErrors() {
     var f = S.errorFilters, p = ['days=' + encodeURIComponent(f.days)];
@@ -420,9 +423,12 @@
   }
   function event(a) {
     var verb = { created: 'added feedback', updated: 'updated', commented: 'replied on', noted: 'added a note to', deleted: 'deleted',
-      admin_added: 'added an admin', admin_removed: 'removed an admin' }[a.action] || a.action;
-    var what = a.feedback_id ? '#' + a.feedback_id : (a.detail && a.detail.email) || '';
-    var extra = a.action === 'updated' ? Object.keys(a.detail || {}).map(function (k) { var c = a.detail[k]; return k + ' → ' + (k === 'status' ? (STATUS[c.to] || c.to) : Array.isArray(c.to) ? c.to.join(', ') : (c.to || '—')); }).join(', ') : '';
+      admin_added: 'added an admin', admin_removed: 'removed an admin', setting_changed: 'changed a setting',
+      ops_autofix: { verified: 'marked fixed (auto-fix verified):', reverted: 'reopened (auto-fix reverted):', rejected: 'reopened (auto-fix rejected):' }[(a.detail || {}).event] }[a.action] || a.action;
+    var what = a.feedback_id ? '#' + a.feedback_id : (a.detail && (a.detail.email || a.detail.key)) || '';
+    var extra = a.action === 'ops_autofix' && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to)
+      : a.action === 'setting_changed' && a.detail ? (a.detail.from || '—') + ' → ' + a.detail.to
+      : a.action === 'updated' ? Object.keys(a.detail || {}).map(function (k) { var c = a.detail[k]; return k + ' → ' + (k === 'status' ? (STATUS[c.to] || c.to) : Array.isArray(c.to) ? c.to.join(', ') : (c.to || '—')); }).join(', ') : '';
     return h('div', { class: 'ev' }, [avatar(a.actor), h('div', {}, [
       h('b', { text: name(a.actor) }), ' ' + verb + ' ',
       a.feedback_id && a.action !== 'deleted' ? h('span', { class: 'clickable', role: 'button', tabindex: '0', onkeydown: activate, style: 'font-weight:700;color:var(--g)', text: what, onclick: function () { openItem(a.feedback_id); } }) : what,
@@ -613,7 +619,31 @@
       h('div', { class: 'card' }, [h('h2', { text: 'Admins' }), list, h('div', { class: 'addrow' }, [email, role, add])]),
       h('div', { class: 'card' }, [h('h2', { text: 'Contributors' }), S.stats.people.length ? contrib : h('p', { class: 'meta', text: 'No one has left feedback yet.' })]),
     ]));
+    if (S.settings) mainEl.appendChild(settingsCard(isOwner));
     applyDirectory(mainEl);
+  }
+
+  // Tool settings (owners change them; admins see them). GET/PATCH /api/settings.
+  function settingsCard(isOwner) {
+    var st = S.settings.settings;
+    var vis = h('input', { type: 'checkbox', id: 'set-visibility' });
+    vis.checked = st.page_visibility === 'staff';
+    vis.disabled = !isOwner;
+    vis.addEventListener('change', function () {
+      vis.disabled = true;
+      api('settings', { method: 'PATCH', body: { page_visibility: vis.checked ? 'staff' : 'own' } }).then(function (d) {
+        S.settings = d; toast(vis.checked ? 'Staff now see everyone’s feedback on a page' : 'Staff see only their own feedback again'); renderMain(true);
+      }).catch(function (e) { vis.checked = !vis.checked; vis.disabled = false; toast(e.message); });
+    });
+    var mode = S.settings.email_mode;
+    return h('div', { class: 'card', style: 'margin-top:16px' }, [h('h2', { text: 'Settings' }),
+      h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, [vis, h('label', { for: 'set-visibility' }, [
+        h('b', { text: 'Staff can see everyone’s feedback on a page' }),
+        h('span', { class: 'meta', style: 'display:block', text: 'Off: people see only their own feedback (default). On: the widget’s “On this page” tab shows everyone’s feedback on the same page or item (names from the directory, never email addresses), and people can +1 instead of sending the same thing again.' + (isOwner ? '' : ' Only owners can change this.') })])]),
+      h('p', { class: 'meta', style: 'margin:14px 0 0', text: mode === 'resend' ? 'Emails to authors: on. Authors get an email when someone replies or changes the status (at most one per item an hour); each person can turn them off in the widget.'
+        : mode === 'outbox' ? 'Emails to authors: staging, so they go to the Outbox (/__staging/outbox), not to anyone’s inbox.'
+        : 'Emails to authors: off until the RESEND_API_KEY secret is set on this Worker (README “Emails to authors”).' }),
+    ]);
   }
 
   // ------------------------------------------------------------- drawer

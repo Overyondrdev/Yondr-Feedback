@@ -1,0 +1,174 @@
+// Emails to authors about their own feedback (README "Emails to authors").
+// When someone else replies publicly to an item (internal notes never count) or changes its status, the author gets an
+// email: at most ONE per item per hour, so a burst of changes arrives as one digest of what happened. Each person can
+// turn them off ("Email me about my feedback" in the widget's My feedback tab; on by default; table notify_prefs).
+//
+// Transport:
+//   staging      the staging Outbox (/__staging/outbox, src/staging.js); nothing leaves Cloudflare.
+//   resend       production with the RESEND_API_KEY secret, from feedback@overyondrdev.com ("Yondr Feedback").
+//   off          production without the key: nothing is queued or sent (the toggle still shows, "emails are off").
+// Sending: queueNotice() records the news (author_notices) and flushes in the background. Notices that must wait for the
+// hour to pass are sent by a later flush: any later API request (at most once a minute per isolate) and Yondr Ops'
+// 5-minute run (POST /api/ops/notify, src/opsync.js). The Worker has no cron of its own (the account's cron slots are used up).
+import { isStaging, outboxSend } from './staging.js';
+
+export const WINDOW_MS = 60 * 60_000;         // one email per item per hour
+export const EXPIRE_MS = 3 * 24 * 60 * 60_000; // news older than 3 days that never went out is dropped
+export const FROM = 'feedback@overyondrdev.com';
+export const FROM_NAME = 'Yondr Feedback';
+const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do' };
+const PROJECTS = { v1: 'the website (V1)', v2: 'the website (V2)', portal: 'the Dev Portal', ads: 'the ad library', requests: 'Marketing requests',
+  cards: 'Christmas cards', assets: 'the Asset Library' };
+
+export function emailMode(env) {
+  if (isStaging(env)) return 'outbox';
+  return env.RESEND_API_KEY ? 'resend' : 'off';
+}
+
+const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+
+/** Is this person getting emails? No row = yes. */
+export async function emailMe(db, email) {
+  const r = await db.prepare('SELECT email_me FROM notify_prefs WHERE email = ?').bind(email).first();
+  return !r || r.email_me !== 0;
+}
+export async function setEmailMe(db, email, on) {
+  await db.prepare(`INSERT INTO notify_prefs (email, email_me, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET email_me = excluded.email_me, updated_at = excluded.updated_at`).bind(email, on ? 1 : 0, new Date().toISOString()).run();
+}
+
+/**
+ * Should this change be news for the author? Pure.
+ * @param item  the feedback row; actor: who made the change (an email, or 'yondr-ops')
+ * @param kind  'status' (detail { from, to }) | 'comment' (detail { body, internal, by })
+ */
+export function isNews(item, actor, kind, detail = {}) {
+  if (!item || !/^[^@\s]+@[^@\s]+$/.test(item.author_email || '')) return false;
+  if (actor && String(actor).toLowerCase() === item.author_email) return false; // their own change
+  if (kind === 'status') return !!detail.to && detail.from !== detail.to;
+  if (kind === 'comment') return !detail.internal && !!String(detail.body || '').trim();
+  return false;
+}
+
+/** Record news for the author and send what is due in the background. Never throws. */
+export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { flush = true } = {}) {
+  try {
+    if (emailMode(env) === 'off' || !isNews(item, actor, kind, detail)) return false;
+    const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team' } : { from: detail.from, to: detail.to };
+    await env.DB.prepare('INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(item.id, item.author_email, kind, JSON.stringify(d), new Date().toISOString()).run();
+    if (!flush) return true;
+    const p = flushNotices(env).catch((e) => console.error('notify flush failed', e && e.message));
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p); else await p;
+    return true;
+  } catch (e) {
+    console.error('notify queue failed', e && e.message);
+    return false;
+  }
+}
+
+/** The email for one item's news. Pure. notices: author_notices rows (oldest first) with parsed `detail`. */
+export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
+  const statuses = notices.filter((n) => n.kind === 'status');
+  const comments = notices.filter((n) => n.kind === 'comment');
+  const first = statuses[0];
+  const last = statuses[statuses.length - 1];
+  const status = first && last && STATUS[last.detail.to] && first.detail.from !== last.detail.to
+    ? { from: STATUS[first.detail.from] || first.detail.from, to: STATUS[last.detail.to] } : null;
+  const what = clip(item.title || item.message, 80);
+  const subject = status && !comments.length ? `Your feedback #${item.id} is now ${status.to}`
+    : comments.length && !status ? `New reply on your feedback #${item.id}`
+    : `Updates on your feedback #${item.id}`;
+  const where = PROJECTS[item.project || item.site] || item.project || item.site || 'a Yondr site';
+  const lines = [
+    'Hello,',
+    '',
+    `There's news about the feedback you left on ${where}${item.page_title ? ` (${clip(item.page_title, 80)})` : ''}:`,
+    `"${what}"`,
+    '',
+  ];
+  if (status) lines.push(`Status: ${status.from} → ${status.to}`);
+  for (const c of comments) {
+    const who = c.detail.by === 'yondr-ops' ? 'Yondr Ops (automatic)' : 'The team';
+    lines.push(`${who} replied (${dateFmt(c.created_at)}):`, `  ${c.detail.body}`);
+  }
+  lines.push('',
+    item.url ? `To reply, open ${item.url} and choose Give feedback → My feedback.` : 'To reply, open the feedback panel on the page and choose My feedback.',
+    '',
+    'You get this because "Email me about my feedback" is on. You can turn it off in the feedback panel under My feedback.',
+    '— Yondr Feedback');
+  const text = lines.join('\n');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#1E1E1E">${text.split('\n').map((l) => (l ? `<div>${esc(l)}</div>` : '<br>')).join('')}</div>`;
+  return { subject, text, html };
+}
+
+async function send(env, mode, msg) {
+  if (mode === 'outbox') return outboxSend(env, msg);
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: `${FROM_NAME} <${FROM}>`, to: [msg.to], subject: msg.subject, text: msg.text, html: msg.html }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Resend answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+}
+
+const utc = (iso) => {
+  const d = new Date(iso);
+  return Number.isNaN(+d) ? String(iso) : `${d.getUTCDate()} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()]} ${d.getUTCFullYear()}, ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')} UTC`;
+};
+export { utc as formatUtc };
+
+/** Send every item's news that is due (nothing sent for that item and person in the last hour). */
+export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } = {}) {
+  const mode = emailMode(env);
+  const out = { sent: 0, off: 0, waiting: 0, failed: 0, expired: 0 };
+  if (mode === 'off') return out;
+  const db = env.DB;
+  const now = new Date(nowMs).toISOString();
+  const exp = await db.prepare("UPDATE author_notices SET sent_at = ?, outcome = 'expired' WHERE sent_at IS NULL AND created_at < ?")
+    .bind(now, new Date(nowMs - EXPIRE_MS).toISOString()).run();
+  out.expired = (exp.meta && exp.meta.changes) || 0;
+  const { results } = await db.prepare('SELECT * FROM author_notices WHERE sent_at IS NULL ORDER BY id LIMIT 300').all();
+  const groups = new Map();
+  for (const n of results) {
+    const k = `${n.feedback_id}|${n.recipient}`;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push({ ...n, detail: JSON.parse(n.detail || '{}') });
+  }
+  for (const list of groups.values()) {
+    if (out.sent >= maxEmails) { out.waiting += list.length; continue; }
+    const { feedback_id: fid, recipient } = list[0];
+    const last = await db.prepare("SELECT MAX(sent_at) AS at FROM author_notices WHERE feedback_id = ? AND recipient = ? AND outcome = 'sent'").bind(fid, recipient).first();
+    if (last && last.at && nowMs - Date.parse(last.at) < WINDOW_MS) { out.waiting += list.length; continue; }
+    const ids = list.map((n) => n.id);
+    const marks = ids.map(() => '?').join(',');
+    const settle = (outcome) => db.prepare(`UPDATE author_notices SET outcome = ? WHERE id IN (${marks})`).bind(outcome, ...ids).run();
+    // Claim the group, so two flushes at the same moment can't both send it.
+    const claim = await db.prepare(`UPDATE author_notices SET sent_at = ?, outcome = 'sending' WHERE id IN (${marks}) AND sent_at IS NULL`).bind(now, ...ids).run();
+    if (!claim.meta || claim.meta.changes !== ids.length) continue;
+    const item = await db.prepare('SELECT * FROM feedback WHERE id = ?').bind(fid).first();
+    if (!item || item.author_email !== recipient) { await settle('gone'); continue; }
+    if (!(await emailMe(db, recipient))) { await settle('off'); out.off++; continue; }
+    const msg = { to: recipient, ...composeEmail(item, list, { dateFmt: utc }) };
+    try {
+      await send(env, mode, msg);
+      await settle('sent');
+      out.sent++;
+    } catch (e) {
+      console.error('author email failed', fid, e && e.message);
+      await settle('failed');
+      out.failed++;
+    }
+  }
+  return out;
+}
+
+let lastFlush = 0;
+/** Opportunistic flush from any API request: at most once a minute per isolate, in the background. */
+export function maybeFlush(env, ctx, nowMs = Date.now()) {
+  if (emailMode(env) === 'off' || nowMs - lastFlush < 60_000 || !ctx || typeof ctx.waitUntil !== 'function') return;
+  lastFlush = nowMs;
+  ctx.waitUntil(flushNotices(env, { nowMs }).catch((e) => console.error('notify flush failed', e && e.message)));
+}

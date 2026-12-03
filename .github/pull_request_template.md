@@ -6,6 +6,7 @@ Affects:
 
 ## Checks
 - [ ] `npm run check`, `npm test` and `npm run deploy:dry` pass
+- [ ] Deployed to staging first (`npm run deploy:staging`); end-to-end tests green
 - [ ] API stays backwards compatible (no removed or renamed fields; `site` still works)
 - [ ] Schema changes are additive and idempotent (`ADDED_COLUMNS` / `IF NOT EXISTS`)
 - [ ] Sign-in, CORS and CSRF rules unchanged, or the change is explained here

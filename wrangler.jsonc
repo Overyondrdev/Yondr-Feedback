@@ -12,9 +12,11 @@
   "d1_databases": [
     { "binding": "DB", "database_name": "yondr-feedback", "database_id": "d1284d94-c7e8-4b9e-9526-b108c8425d87" }
   ],
-  // KV namespace yondr-feedback-screenshots
+  // KV namespace yondr-feedback-screenshots. DIRECTORY: the people directory of the sign-in Worker yondr-auth (KV
+  // yondr-directory), READ ONLY (src/people.js reads names for "On this page"; scripts/check.mjs enforces get-only).
   "kv_namespaces": [
-    { "binding": "SHOTS", "id": "de8a09b9bbdf43a59e761a7f57c6a85b" }
+    { "binding": "SHOTS", "id": "de8a09b9bbdf43a59e761a7f57c6a85b" },
+    { "binding": "DIRECTORY", "id": "5339d6576e0f40ca83134966a8d50536" }
   ],
   // Workers AI for the admin's "Themes & summary".
   "ai": { "binding": "AI" },
@@ -22,13 +24,41 @@
     // Yondr Google sign-in (auth.overyondrdev.com): public key of the shared session cookie. Safe to commit.
     "YONDR_AUTH_PUBLIC_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"BpCjLJMykOsJbtPTm63rdbw2BzRUTNTz3jj9LWqK6AM\",\"y\":\"RyW0y7Dki1BQ6GnYdD-4FPovGYfoaMmDgr21lNU7xXQ\",\"kid\":\"yondr-2026-11-26-a3a7e6\"}",
     "ALLOWED_EMAIL_DOMAINS": "overyondr.com"
-    // Secret (optional): OPS_INGEST_TOKEN (npx wrangler secret put OPS_INGEST_TOKEN) reports items to Yondr Ops
-    // for auto-fix triage and critical alerts (src/ops.js, README "Yondr Ops").
+    // Secrets (optional): OPS_INGEST_TOKEN (npx wrangler secret put OPS_INGEST_TOKEN) reports items to Yondr Ops
+    // for auto-fix triage and critical alerts and lets Ops update items (src/ops.js, src/opsync.js, README "Yondr Ops");
+    // RESEND_API_KEY turns on the emails to authors from feedback@overyondrdev.com (src/notify.js, README "Emails to authors").
   },
   // Platform rule: no public *.workers.dev or preview URLs; the tool lives only on its custom domain.
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
     { "pattern": "feedback.overyondrdev.com", "custom_domain": true }
-  ]
+  ],
+  // The STAGING twin (README "Staging"; overyondr-website-v1 docs/PLATFORM.md §9): `npm run deploy:staging` deploys
+  // Worker yondr-feedback-staging on staging-feedback.overyondrdev.com with its OWN database and screenshots, fictional
+  // people only, the test sign-in, emails to the Outbox and nothing sent to Ops. scripts/check-staging.mjs guards it.
+  "env": {
+    "staging": {
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "staging-feedback.overyondrdev.com", "custom_domain": true }],
+      "vars": {
+        "STAGING": "1",
+        "YONDR_AUTH_PUBLIC_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"BpCjLJMykOsJbtPTm63rdbw2BzRUTNTz3jj9LWqK6AM\",\"y\":\"RyW0y7Dki1BQ6GnYdD-4FPovGYfoaMmDgr21lNU7xXQ\",\"kid\":\"yondr-2026-11-26-a3a7e6\"}",
+        // Public key of the staging-only test sign-in (its private key is the STAGING_TEST_PRIVATE_JWK secret).
+        "STAGING_TEST_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"y2rmttZK7ixdk7Kcn72dJJxOF1MUQ2r01_ysBzvJ7sg\",\"y\":\"WA6JhXpgbAJeaYs6_bqvUZgGLeEx9HzPzb69mIxIVHo\",\"kid\":\"yondr-staging-test-2026-12-03-3497a7\"}",
+        "ALLOWED_EMAIL_DOMAINS": "overyondr.com"
+        // Secrets (staging only): STAGING_TEST_PRIVATE_JWK, STAGING_OWNER_EMAILS (who may use the Staging tools).
+        // Never OPS_INGEST_TOKEN or RESEND_API_KEY on staging.
+      },
+      "d1_databases": [
+        { "binding": "DB", "database_name": "yondr-feedback-staging", "database_id": "5c284e6f-75ac-483b-bfd3-a53cc3ecf2cf" }
+      ],
+      // yondr-feedback-screenshots-staging. No DIRECTORY on staging: names come from the fictional test people.
+      "kv_namespaces": [
+        { "binding": "SHOTS", "id": "e551231abf554517b9ed150f90494b1d" }
+      ],
+      "ai": { "binding": "AI" }
+    }
+  }
 }

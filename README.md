@@ -11,7 +11,10 @@ mark up. The team reviews everything at **https://feedback.overyondrdev.com/admi
   website Worker used before this tool moved out of `overyondr-website-v1`: nothing was copied or migrated.
 - Sign-in: the Yondr Google sign-in (`yondr_session` cookie from `auth.overyondrdev.com`), like every overyondrdev.com
   site. See `overyondr-website-v1/docs/PLATFORM.md`.
-- No runtime dependencies. Plain JavaScript; `wrangler` is the only dev dependency.
+- **Staging twin**: Worker `yondr-feedback-staging` on **https://staging-feedback.overyondrdev.com** (own D1 and KV,
+  fictional people, test sign-in, emails to an Outbox, nothing sent to Ops). Every change goes there first (*Staging*).
+- No runtime dependencies. Plain JavaScript; dev dependencies: `wrangler`, and `@playwright/test` for the end-to-end
+  tests against staging.
 
 ## Add it to a site or tool
 
@@ -193,7 +196,12 @@ A launcher tab (or the toolbar button) opens a panel in a Shadow DOM (no style l
   personal or confidential details (names, emails, phone numbers, client information)."* (auto-fix may file the bug as
   a public GitHub issue; see "Yondr Ops").
 - **My feedback**: the person's items on this page/item or everywhere, status, replies from the team, reply, withdraw
-  while new. A dot shows new activity.
+  while new. A dot shows new activity. At the bottom, **Email me about my feedback** (on by default; shown when emails
+  are on, see *Emails to authors*). Automatic comments from Yondr Ops show as "Yondr Ops · Automatic".
+- **On this page** (only when an owner turns on *Staff can see everyone's feedback on a page*, see *Settings*):
+  everyone's feedback on the same page (or the same asset): type, status, title, message, the author's name from the
+  people directory as "First L." (never an email address), and **+1** ("me too") instead of sending the same thing
+  again. Details, screenshots and comments of other people's items stay private.
 - Alt+Shift+F opens or closes the feedback panel. The **Feedback** tab on the side of the page is always there (unless the
   page sets `data-position="none"`); closing the panel (× or Esc) never removes it.
 
@@ -290,9 +298,92 @@ referenced by their path here (`/api/attachments/<id>`, which needs a Yondr sign
 Careful: the text of an item that ops sends to the auto-fix engine ends up in a GitHub issue in a **public**
 repository. The widget's bug notice tells people not to put personal or confidential information in bug reports.
 
+**Closing, reopening, deleting** (reason `status` / `deleted`): when an item moves into or out of **Done** or **Won't
+do**, or is deleted or withdrawn (`status: "deleted"`), the same report goes to `/api/autofix/feedback`, so Ops can
+stop a queued fix, tell the owners about one under way (never merged or reverted automatically) or triage it again.
+
+### From Ops
+
+Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <OPS_INGEST_TOKEN>`, `X-Yondr-Feedback:
+1` and `Origin: https://ops.overyondrdev.com` (no sign-in cookie; the token opens only these two routes,
+`src/opsync.js`):
+
+- `POST /api/ops/autofix` `{ feedback_id, autofix_id, event, live_since? }`. `verified` → status **Done** and a public
+  comment *"Fixed automatically — live since 3 Dec 2026, 14:05 UTC. If it still isn't right, reply here."*;
+  `reverted` / `rejected` → back to **In review** with a comment that the team looks at it again. An item an admin
+  marked **Won't do** keeps its status and gets an internal note. Comment author and activity actor: `yondr-ops`.
+  Once per fix and event; the author gets the usual email. These changes are never reported back to Ops.
+- `POST /api/ops/notify`: sends author emails that waited for their hour.
+
 In the admin, each item's details have an **Auto-fix** row linking to its status in Ops
 (`https://ops.overyondrdev.com/#autofix/feedback/<id>`), where admins see the timeline, can mark it objective or
 subjective, and can revert a fix.
+
+## Emails to authors
+
+When someone else **replies publicly** to an item (internal notes never) or **changes its status** (an admin, or Yondr
+Ops when an automatic fix goes live or is undone), the author gets an email from **feedback@overyondrdev.com**
+("Yondr Feedback"): what changed (net status change, e.g. "New → Done"), the replies, and a link to the page with
+"Give feedback → My feedback". **At most one email per item per hour**: news within the hour is collected and sent as
+one email when the hour is over. Nobody is emailed about their own changes. Each person can turn it off with **Email me
+about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`).
+
+- Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
+  access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the toggle
+  is hidden; the admin's Settings card says "Emails to authors: off".
+- Waiting emails are sent by the next API request after the hour (at most once a minute) and by Yondr Ops' 5-minute
+  run (`POST /api/ops/notify`). This Worker has no cron of its own: the account's 5 cron slots are used.
+- News older than 3 days that never went out is dropped (`expired`); one failed send is not retried (`failed`).
+- On staging, emails go to the **Outbox** (`/__staging/outbox`), never to an inbox.
+- If an email doesn't arrive at work, Gmail may be filtering it: IT adds `overyondrdev.com` to the approved senders
+  (Google Admin console → Apps → Google Workspace → Gmail → Spam, phishing and malware → Spam; handbook runbook
+  "Email isn't arriving").
+
+## Settings
+
+People & access → **Settings** (admins see it; **only owners change it**; `GET/PATCH /api/settings`; logged as
+`setting_changed`):
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Staff can see everyone's feedback on a page (`page_visibility`: `own` / `staff`) | `own` (off) | On: the widget's *On this page* tab and +1 (above). Off: everyone sees only their own feedback. |
+
+The card also says whether emails to authors are on.
+
+## Staging
+
+**Every change goes to staging first** (handbook 08 "Every change goes to staging first"; recipe: overyondr-website-v1
+`docs/PLATFORM.md` §9). The staging twin is the same code as Worker **`yondr-feedback-staging`** on
+**https://staging-feedback.overyondrdev.com** (`env.staging` in `wrangler.jsonc`), with its own D1
+`yondr-feedback-staging` and KV `yondr-feedback-screenshots-staging`, fictional people only (`src/test-people.js`: Ada
+Owner, Ben Admin, Cy Staff, Dee New), a red **STAGING** ribbon on the admin and staging pages, and:
+
+- **CORS**: staging answers only `https://staging-*.overyondrdev.com` (the portals' staging twins and its own pages), so
+  a staging portal can load `https://staging-feedback.overyondrdev.com/widget.js`; live sites can't write into staging.
+- **No Ops**: nothing is reported to Yondr Ops (no `OPS_INGEST_TOKEN`, and the code refuses on staging anyway).
+- **Emails** go to the Outbox. **Test sign-in** (`yondr_test_session`, staging key `STAGING_TEST_JWK`) only when
+  `STAGING = "1"`; `scripts/check-staging.mjs` (in `npm run check`) fails if production ever gets staging settings, or
+  staging shares a host, database, KV namespace or a secret that sends email or reports to Ops.
+- **Staging tools** (`/__staging/`): try it as a test person (owners from the staging secret `STAGING_OWNER_EMAILS`),
+  **the test page** with the widget (`/__staging/test-page`, `?project=requests` for that project's types and
+  "Which part?"), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected through the real code,
+  `POST /__staging/ops-event`), start again with sample feedback, CI keys. Every `/__staging/` path is a 404 in production.
+
+| Command | What |
+| --- | --- |
+| `npm run deploy:staging` | check + test + `wrangler deploy --env staging`, then starts the end-to-end tests on GitHub |
+| `npm run e2e:staging` | Playwright against staging (`STAGING_TEST_SESSION_KEY=…`; `E2E_CHROME=/usr/bin/google-chrome` to use an installed Chrome) |
+| `npm run seed:staging` | reset staging with the sample feedback |
+
+**End-to-end tests** (`e2e/`, workflow *E2E (staging)*: after a staging deploy, on demand and weekday mornings; actions
+pinned by SHA, traces off, skipped until the secret exists): the journey (Cy sends feedback from the test page with a
+type and a part and no screenshot → Ben triages it in the admin: filters, status, owner, reply → Cy sees it under My
+feedback and gets one email in the Outbox → a simulated verified auto-fix makes it Done with the automatic comment →
+Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it → Cy turns emails off) and permissions
+(signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session).
+
+**The one owner step**: open https://staging-feedback.overyondrdev.com/__staging/ signed in with your own account →
+**Create a CI key** → add it as the repository secret `STAGING_TEST_SESSION_KEY` (the page links to the form).
 
 ## Data model (D1 `yondr-feedback`)
 
@@ -307,13 +398,19 @@ subjective, and can revert a fix.
 | `summaries` | AI summaries (JSON) |
 | `client_errors` | Browser errors: `project`, `page_path`, `message`, `source`, `count`, `first_seen`, `last_seen` (one row per project + page + message + source; no user) |
 | `client_error_hits`, `client_error_limits` | Short-lived counters for the 15-minute Ops window and the hourly rate limit (keyed on a SHA-256 of the email); rows older than a day are pruned |
+| `settings` | Tool settings (`page_visibility`), who changed them and when |
+| `notify_prefs` | Each person's "Email me about my feedback" (`email_me`; no row = on) |
+| `author_notices` | News for an author (`status` / `comment`), `sent_at` and `outcome` (`sent`, `off`, `gone`, `failed`, `expired`) |
+| `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
+| `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
 
 `src/schema.js` applies the schema on the first request of each isolate. Changes must be **additive and idempotent**
 (new nullable columns via `ADDED_COLUMNS`, `CREATE … IF NOT EXISTS`); `migrations/` documents the same SQL.
 The 2026-11 upgrade added `project`, `asset`, `asset_label` and backfilled `project` from `site`; browser-error
 reporting added the three `client_error*` tables (`migrations/0003_client_errors.sql`); 2026-12 added
 `feedback.section_json` (`migrations/0004_section.sql`) and the nullable `feedback.topic`
-(`migrations/0005_topic.sql`).
+(`migrations/0005_topic.sql`), then the `settings`, `notify_prefs`, `author_notices` and `ops_syncs` tables
+(`migrations/0006_notify_settings.sql`).
 
 ## API
 
@@ -321,11 +418,15 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 
 | Method + path | Who | What |
 | --- | --- | --- |
-| `GET me` | anyone | `{ email, role, isAdmin }` |
+| `GET me` | anyone | `{ email, role, isAdmin, email_me, emails_on, page_visibility }` |
+| `PATCH me` | anyone | `{ email_me: true \| false }`: Email me about my feedback |
+| `GET feedback/page?project=&path=&asset=` | anyone | With `page_visibility = staff`: `{ enabled: true, items: [{ id, project, asset, asset_label, path, type, priority, status, title, message, score, comment_count, created_at, mine, author_name, my_vote }] }` (no email addresses); otherwise `{ enabled: false, items: [] }` |
+| `GET settings` / `PATCH settings` | admins / owners | `{ settings: { page_visibility }, emails_on, email_mode }` / `{ page_visibility: 'own' \| 'staff' }` |
 | `GET feedback?scope=mine\|all&project=&topic=&asset=&status=&type=&priority=&assignee=&author=&path=&q=&sort=&limit=` | anyone (`all` = admins) | List. `asset=` (empty) = page feedback only; `site=` still works as `project=` |
 | `POST feedback` | anyone | `{ project, asset?, assetLabel?, topic?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json`. `topic` is optional (an id; anything else is stored as none) |
 | `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
-| `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote |
+| `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
+| `POST ops/autofix`, `POST ops/notify` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
 | `GET attachments/:id` | author or admin | Screenshot image |
 | `POST client-errors` | anyone (60/hour) | `{ project, page_path, errors: [{ message, source, count, page_path? }] }` (≤ 20) → 202 `{ accepted, forwarded }` |
 | `GET client-errors?project=&days=` | admins | `{ items: [...], byProject: [{ project, n, distinct_errors, last_seen }] }` |
@@ -350,6 +451,12 @@ Every item (list and detail) has `section`: the section object above, or `null` 
   without these checks. The admin page has a strict CSP and can't be framed. Public files: `/widget.js` (5 min cache),
   `/brand/*` (30 days, `Access-Control-Allow-Origin: *` for the fonts).
 - Trust boundary: any `*.overyondrdev.com` host can call the API as the signed-in person. Only add hosts we control.
+- **Ops routes** (`POST /api/ops/autofix`, `/api/ops/notify`): the shared `OPS_INGEST_TOKEN` (constant-time compare,
+  32+ characters; no token configured = closed) plus the CSRF rule; they change only what *From Ops* says.
+- **Staging** (`STAGING = "1"` only): CORS for `https://staging-*.overyondrdev.com` only, the test sign-in, and
+  `/__staging/`; see *Staging*. Production never has these.
+- **People directory**: `DIRECTORY` (KV `yondr-directory` of yondr-auth) is bound read-only for names in *On this page*;
+  only `src/people.js` reads it, `get` only (`npm run check`).
 
 ## Develop
 
@@ -379,9 +486,11 @@ database.
 `npm run deploy` (needs Cloudflare credentials for the account). It works from Claude cloud sessions too, because the
 Worker has no static assets to upload (they're bundled into the script). Bundle: about 340 KiB (160 KiB gzipped); the
 free plan allows 3 MB. `wrangler deploy` replaces dashboard plain-text variables with `wrangler.jsonc`'s: keep every
-variable there. One optional secret: `OPS_INGEST_TOKEN` (the same value as on `yondr-ops`;
-`npx wrangler secret put OPS_INGEST_TOKEN`), which turns on the reports to Yondr Ops above. Never set `DEV_EMAIL` on
-the deployed Worker.
+variable there. Optional secrets: `OPS_INGEST_TOKEN` (the same value as on `yondr-ops`;
+`npx wrangler secret put OPS_INGEST_TOKEN`), which turns on the reports to Yondr Ops and the routes Ops calls; and
+`RESEND_API_KEY` (`npx wrangler secret put RESEND_API_KEY`), which turns on the emails to authors. Never set
+`DEV_EMAIL` on the deployed Worker, and never either secret on staging. Deploy to staging first (`npm run
+deploy:staging`, *Staging*).
 
 First deploy (owner approval needed: new Worker and host):
 1. `npm run deploy` creates `yondr-feedback` and the `feedback.overyondrdev.com` custom domain.

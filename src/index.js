@@ -3,6 +3,8 @@
 //   /brand/*          logos and brand fonts the widget and admin use (public, CORS *)
 //   /admin            the admin dashboard (sign-in required; non-admins see "Admins only")
 //   /api/*            the feedback API (sign-in required; CORS + CSRF rules in ./http.js)
+//   POST /api/ops/*   Yondr Ops, server to server: X-Ops-Token instead of a sign-in, plus the CSRF rule (./opsync.js)
+//   /__staging/*      the staging twin's tools (STAGING = "1" only; a plain 404 in production; ./staging.js)
 // Every other request needs a valid Yondr sign-in (yondr_session cookie): pages redirect to the sign-in page,
 // the API answers 401 JSON. Static files are bundled into the script (src/static.generated.js, from public/).
 import { handleApi } from './api.js';
@@ -10,6 +12,9 @@ import { currentUser } from './auth.js';
 import { corsHeaders, csrfProblem, preflight, withHeaders } from './http.js';
 import { FILES } from './static.generated.js';
 import { loginUrl } from './yondr-session.js';
+import { applyOpsEvent, hasOpsToken, opsFlush, OPS_ROUTES } from './opsync.js';
+import { ensureSchema } from './schema.js';
+import { isStaging, stagingRoute, withRibbon } from './staging.js';
 
 const PUBLIC_FILE = /^\/(widget\.js|robots\.txt|brand\/[\w./-]+)$/;
 const COMMON = {
@@ -84,7 +89,29 @@ export default {
     if (isApi && request.method === 'OPTIONS') return preflight(request, env);
     if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_FILE.test(path)) return serveFile(request, path);
 
+    // Yondr Ops (server to server over its service binding): the shared token, never a sign-in cookie.
+    if (OPS_ROUTES.has(`${request.method} ${path}`)) {
+      if (!(await hasOpsToken(request, env))) return jsonError(401, 'Missing or wrong X-Ops-Token.');
+      const problem = csrfProblem(request, env);
+      if (problem) return jsonError(403, problem);
+      try {
+        await ensureSchema(env.DB);
+        const r = path === '/api/ops/autofix' ? await applyOpsEvent(env, ctx, await request.json().catch(() => null)) : await opsFlush(env);
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...COMMON, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      } catch (e) {
+        console.error('ops route failed', path, e && e.stack);
+        return jsonError(500, 'Something went wrong.');
+      }
+    }
+
     const user = await currentUser(request, env).catch(() => null);
+
+    // The staging twin's tools (test sign-in, reset, outbox, test page). A plain 404 in production: ./staging.js.
+    if (path === '/__staging' || path.startsWith('/__staging/')) {
+      const res = await stagingRoute(request, env, url, user ? user.email : null, { ctx, opsEvent: applyOpsEvent });
+      return withHeaders(res, COMMON);
+    }
+
     if (!user) {
       if (!isApi && (request.method === 'GET' || request.method === 'HEAD'))
         return new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } });
@@ -94,7 +121,11 @@ export default {
     if (isApi) return api(request, env, url, user, ctx);
     if (request.method !== 'GET' && request.method !== 'HEAD') return jsonError(405, 'Method not allowed');
     if (path === '/' || path === '/admin/' || path === '/index.html') return Response.redirect(new URL('/admin', url).toString(), 302);
-    if (path === '/admin') return serveFile(request, '/admin.html');
+    if (path === '/admin') {
+      const res = serveFile(request, '/admin.html');
+      // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
+      return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
+    }
     if (path === '/admin.js' || path === '/admin.css') return serveFile(request, path);
     return notFound();
   },

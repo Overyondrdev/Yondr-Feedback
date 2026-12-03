@@ -41,8 +41,8 @@ beforeEach((t) => {
   t.after(() => { globalThis.fetch = orig; });
 });
 
-async function call(path, { method = 'GET', as = STAFF, body } = {}) {
-  const headers = { cookie: `yondr_session=${await session(as)}`, origin: ORIGIN };
+async function call(path, { method = 'GET', as = STAFF, body, origin = ORIGIN } = {}) {
+  const headers = { cookie: `yondr_session=${await session(as)}`, origin };
   if (method !== 'GET') headers['x-yondr-feedback'] = '1';
   if (body) headers['content-type'] = 'application/json';
   const res = await worker.fetch(new Request(BASE + '/api/' + path, { method, headers, body: body ? JSON.stringify(body) : undefined }), env, ctx);
@@ -105,13 +105,20 @@ test('the payload carries what triage needs and nothing personal', () => {
 });
 
 test('which calls a change needs', () => {
-  const a = { type: 'design', priority: 'normal' };
-  assert.deepEqual(opsCallsFor(null, a), { triage: true, critical: false });
-  assert.deepEqual(opsCallsFor(null, { ...a, priority: 'critical' }), { triage: true, critical: true });
-  assert.deepEqual(opsCallsFor(a, { ...a, type: 'bug' }), { triage: true, critical: false });
-  assert.deepEqual(opsCallsFor(a, { ...a, priority: 'critical' }), { triage: true, critical: true });
-  assert.deepEqual(opsCallsFor({ ...a, priority: 'critical' }, { ...a, priority: 'critical', type: 'bug' }), { triage: true, critical: false });
-  assert.deepEqual(opsCallsFor(a, { ...a }), { triage: false, critical: false });
+  const a = { type: 'design', priority: 'normal', status: 'new' };
+  assert.deepEqual(opsCallsFor(null, a), { triage: true, critical: false, status: false });
+  assert.deepEqual(opsCallsFor(null, { ...a, priority: 'critical' }), { triage: true, critical: true, status: false });
+  assert.deepEqual(opsCallsFor(a, { ...a, type: 'bug' }), { triage: true, critical: false, status: false });
+  assert.deepEqual(opsCallsFor(a, { ...a, priority: 'critical' }), { triage: true, critical: true, status: false });
+  assert.deepEqual(opsCallsFor({ ...a, priority: 'critical' }, { ...a, priority: 'critical', type: 'bug' }), { triage: true, critical: false, status: false });
+  assert.deepEqual(opsCallsFor(a, { ...a }), { triage: false, critical: false, status: false });
+  // Closing or reopening is reported; moving between open statuses is not.
+  assert.deepEqual(opsCallsFor(a, { ...a, status: 'reviewing' }), { triage: false, critical: false, status: false });
+  assert.deepEqual(opsCallsFor(a, { ...a, status: 'wont_do' }), { triage: false, critical: false, status: true });
+  assert.deepEqual(opsCallsFor({ ...a, status: 'done' }, { ...a, status: 'planned' }), { triage: false, critical: false, status: true });
+  // A type change and a close at once: one triage report (it carries the status).
+  assert.deepEqual(opsCallsFor(a, { ...a, type: 'bug', status: 'wont_do' }), { triage: true, critical: false, status: false });
+  assert.deepEqual(opsCallsFor(a, null), { triage: false, critical: false, status: true });
 });
 
 test('new feedback is sent to ops in the background with the token; critical also raises an alert', async () => {
@@ -161,4 +168,29 @@ test('without OPS_INGEST_TOKEN nothing is sent; an ops outage never fails the re
     assert.equal(b.status, 201);
   } finally { console.error = origErr; }
   assert.ok(errors.some((e) => /ops notify failed/.test(e)));
+});
+
+test('closing an item is reported to ops (reason "status"); deleting it too (status "deleted")', async () => {
+  await makeOwner();
+  const r = await call('feedback', { method: 'POST', body: { project: 'v1', type: 'bug', message: 'Footer link is broken', url: 'https://v1.overyondrdev.com/', path: '/' } });
+  sent.length = 0;
+  await call(`feedback/${r.data.id}`, { method: 'PATCH', as: OWNER, body: { status: 'wont_do' } });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.reason, 'status');
+  assert.equal(sent[0].body.status, 'wont_do');
+  sent.length = 0;
+  await call(`feedback/${r.data.id}`, { method: 'DELETE', as: OWNER });
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.reason, 'deleted');
+  assert.equal(sent[0].body.status, 'deleted');
+  assert.equal(sent[0].body.feedback_id, r.data.id);
+});
+
+test('the staging twin never reports to ops, even with a token', async () => {
+  env.STAGING = '1';
+  try {
+    const a = await call('feedback', { method: 'POST', body: { project: 'v1', type: 'bug', priority: 'critical', message: 'x', url: 'https://v1.overyondrdev.com/', path: '/' }, origin: 'https://staging-requests.overyondrdev.com' });
+    assert.equal(a.status, 201);
+    assert.equal(sent.length, 0);
+  } finally { delete env.STAGING; }
 });

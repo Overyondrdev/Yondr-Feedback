@@ -1,0 +1,342 @@
+// The staging twin (https://staging-feedback.overyondrdev.com, `npm run deploy:staging`). Everything here is OFF
+// unless the Worker runs with STAGING = "1", which only the `staging` environment in wrangler.jsonc sets
+// (scripts/check-staging.mjs fails the build if the production config ever gets it). In production every /__staging/
+// path is a plain 404 and the test sign-in below never runs.
+//
+// What staging adds (overyondr-website-v1 docs/PLATFORM.md §9):
+//   - A test sign-in for the fictional people in ./test-people.js: a `yondr_test_session` cookie (this host only), signed
+//     with a staging-only key pair and verified by the unchanged ./yondr-session.js given the staging PUBLIC key
+//     (STAGING_TEST_JWK) instead of the real one. Production has no STAGING_TEST_JWK, and the kid never matches.
+//   - Test sign-ins come from POST /__staging/test-login: (a) the end-to-end tests with a CI key (GitHub secret
+//     STAGING_TEST_SESSION_KEY; only its SHA-256 is stored), or (b) an owner signed in for real (the staging secret
+//     STAGING_OWNER_EMAILS) who wants to try the tool as someone else.
+//   - POST /__staging/reset (CI key): empties the staging database and screenshots, recreates the test people (Ada
+//     owner, Ben admin) and, with {"seed": true}, a few fictional items.
+//   - Emails to authors go to the staging Outbox (/__staging/outbox), never to anyone's inbox. Nothing is sent to Ops.
+//   - /__staging/test-page: a page with the widget on it (project `staging-test`), to try and test it.
+//   - POST /__staging/ops-event (CI key or owner): pretend Yondr Ops reported an auto-fix (verified / reverted /
+//     rejected) for an item, through the same code as the real Ops call (src/opsync.js).
+//   - A "STAGING · test data" ribbon on every page.
+import { TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
+import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
+import { ensureSchema } from './schema.js';
+
+export const TEST_COOKIE = 'yondr_test_session';
+const TEST_SESSION_SECONDS = 2 * 3600;
+const KEY_HEADER = 'x-staging-key';
+
+export const isStaging = (env) => !!env && env.STAGING === '1';
+
+// ------------------------------------------------------------------ test sign-in
+
+/** The fictional test person signed in on staging, or null (always null in production). */
+export async function stagingTestUser(request, env) {
+  if (!isStaging(env) || !env.STAGING_TEST_JWK) return null;
+  const token = readCookie(request, TEST_COOKIE);
+  if (!token) return null;
+  // The same verification as a real session, against the staging test key instead of the Yondr sign-in's key.
+  const user = await verifySession(token, { YONDR_AUTH_PUBLIC_JWK: env.STAGING_TEST_JWK, ALLOWED_EMAIL_DOMAINS: env.ALLOWED_EMAIL_DOMAINS });
+  return user && TEST_EMAILS.includes(user.email) ? { email: user.email, name: user.name || null } : null;
+}
+
+const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const enc = (o) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+
+/** A session token for a test person, signed with the staging-only private key (secret STAGING_TEST_PRIVATE_JWK). */
+export async function mintTestSession(env, email) {
+  if (!isStaging(env) || !env.STAGING_TEST_PRIVATE_JWK || !env.STAGING_TEST_JWK) throw new Error('test sign-in is not set up');
+  const pub = JSON.parse(env.STAGING_TEST_JWK);
+  const priv = JSON.parse(env.STAGING_TEST_PRIVATE_JWK);
+  const key = await crypto.subtle.importKey('jwk', { kty: priv.kty, crv: priv.crv, x: priv.x, y: priv.y, d: priv.d },
+    { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const person = Object.values(TEST_PEOPLE).find((p) => p.email === email);
+  const now = Math.floor(Date.now() / 1000);
+  const h = enc({ alg: 'ES256', typ: 'JWT', kid: pub.kid });
+  const p = enc({ typ: 'session', iss: SESSION_ISSUER, aud: SESSION_AUDIENCE, email, name: person ? person.name : null, staging_test: true,
+    iat: now, nbf: now, exp: now + TEST_SESSION_SECONDS });
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, new TextEncoder().encode(`${h}.${p}`));
+  return `${h}.${p}.${b64u(sig)}`;
+}
+
+export const sha256 = async (s) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** Is this request carrying a valid (unrevoked) CI key? */
+export async function hasCiKey(request, env) {
+  if (!isStaging(env)) return false;
+  const key = request.headers.get(KEY_HEADER) || '';
+  if (key.length < 32) return false;
+  await stagingTables(env);
+  const hash = await sha256(key);
+  const row = await env.DB.prepare('SELECT hash FROM staging_test_keys WHERE hash = ? AND revoked_at IS NULL').bind(hash).first();
+  if (!row) return false;
+  await env.DB.prepare('UPDATE staging_test_keys SET last_used_at = ? WHERE hash = ?').bind(new Date().toISOString(), hash).run();
+  return true;
+}
+
+/** The staging owners: the staging-only secret STAGING_OWNER_EMAILS (comma-separated). Never in production. */
+export const stagingOwners = (env) => String(env.STAGING_OWNER_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+
+/** An owner signed in with their real Yondr account (never a test session). */
+async function realOwner(request, env) {
+  const user = await yondrUser(request, env);
+  return user && stagingOwners(env).includes(user.email) ? user.email : null;
+}
+
+const sameOrigin = (request, url) => {
+  const origin = request.headers.get('origin');
+  try { return !!origin && new URL(origin).host === url.host; } catch { return false; }
+};
+
+// ------------------------------------------------------------------ staging-only tables (never in production)
+
+let tablesReady = false;
+export async function stagingTables(env) {
+  if (tablesReady) return;
+  await env.DB.batch([
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS staging_test_keys (hash TEXT PRIMARY KEY, label TEXT NOT NULL, created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS staging_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_email TEXT NOT NULL, subject TEXT NOT NULL,
+      text TEXT NOT NULL, created_at TEXT NOT NULL)`),
+  ]);
+  tablesReady = true;
+}
+/** For tests: forget that the staging tables exist. */
+export function resetStagingCache() { tablesReady = false; }
+
+/** Staging's "email": kept in the Outbox table, shown at /__staging/outbox. Called by src/notify.js on staging only. */
+export async function outboxSend(env, { to, subject, text }) {
+  if (!isStaging(env)) throw new Error('the outbox exists on staging only');
+  await stagingTables(env);
+  await env.DB.prepare('INSERT INTO staging_outbox (to_email, subject, text, created_at) VALUES (?, ?, ?, ?)')
+    .bind(to, subject, text, new Date().toISOString()).run();
+}
+
+// ------------------------------------------------------------------ reset and seed
+
+async function emptyScreenshots(env) {
+  if (!env.SHOTS || typeof env.SHOTS.list !== 'function') return 0;
+  let n = 0;
+  let cursor;
+  do {
+    const page = await env.SHOTS.list({ prefix: 'shot/', cursor });
+    await Promise.all(page.keys.map((k) => env.SHOTS.delete(k.name)));
+    n += page.keys.length;
+    cursor = page.list_complete ? null : page.cursor;
+  } while (cursor);
+  return n;
+}
+
+/** Empty every table (not the CI keys), the screenshots, recreate the test people; optionally the fictional items. */
+export async function resetStaging(env, { seed = false } = {}) {
+  if (!isStaging(env)) throw new Error('not staging');
+  await ensureSchema(env.DB);
+  await stagingTables(env);
+  const { results } = await env.DB.prepare(
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'staging_test_keys')",
+  ).all();
+  await env.DB.batch([
+    ...results.map((t) => env.DB.prepare(`DELETE FROM "${t.name.replace(/"/g, '')}"`)),
+    env.DB.prepare("DELETE FROM sqlite_sequence WHERE name <> 'staging_test_keys'"),
+  ]);
+  const shots = await emptyScreenshots(env);
+  const ts = new Date().toISOString();
+  const people = Object.values(TEST_PEOPLE);
+  await env.DB.batch(people.filter((p) => p.role).map((p) =>
+    env.DB.prepare('INSERT INTO admins (email, role, added_by, added_at) VALUES (?, ?, ?, ?)').bind(p.email, p.role, 'staging-reset', ts)));
+  const items = seed ? await seedItems(env) : 0;
+  return { people: people.length, items, screenshots_removed: shots };
+}
+
+async function seedItems(env) {
+  const ts = new Date().toISOString();
+  const url = 'https://staging-feedback.overyondrdev.com' + TEST_PATH;
+  for (const it of TEST_ITEMS) {
+    const by = TEST_PEOPLE[it.by].email;
+    const row = await env.DB.prepare(`INSERT INTO feedback (created_at, updated_at, author_email, site, project, url, path, page_title, type, priority,
+        status, title, message, tags, context) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '{}') RETURNING id`)
+      .bind(ts, ts, by, TEST_PROJECT, TEST_PROJECT, url, TEST_PATH, 'Staging test page', it.type, it.priority, it.status, it.title, it.message).first();
+    await env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(row.id, by, 'created', JSON.stringify({ type: it.type, priority: it.priority, project: TEST_PROJECT, seed: true }), ts).run();
+    if (it.reply) {
+      await env.DB.batch([
+        env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at) VALUES (?, ?, ?, 0, ?)').bind(row.id, TEST_PEOPLE[it.reply.by].email, it.reply.body, ts),
+        env.DB.prepare('UPDATE feedback SET comment_count = 1 WHERE id = ?').bind(row.id),
+      ]);
+    }
+  }
+  return TEST_ITEMS.length;
+}
+
+// ------------------------------------------------------------------ pages
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
+
+const STYLE = `body{margin:0;background:#FAFBF7;color:#1E1E1E;font:16px/1.5 'Inter Tight',Arial,sans-serif}
+main{max-width:880px;margin:0 auto;padding:24px 16px 96px}
+h1{font:500 30px/1.2 Fraunces,Georgia,serif;color:#1C300B;margin:8px 0 12px}
+h2{font:500 21px/1.3 Fraunces,Georgia,serif;color:#1C300B;margin:28px 0 8px}
+a{color:#1C300B}
+section{background:#fff;border:1px solid #E7ECDF;border-radius:12px;padding:14px 16px;margin:12px 0;min-height:120px}
+.card{background:#fff;border:1px solid #E7ECDF;border-radius:12px;padding:14px 16px;margin:10px 0;overflow-wrap:anywhere}
+.muted{color:#4F6B35;font-size:14px}
+pre{white-space:pre-wrap;font:14px/1.45 ui-monospace,Menlo,monospace;margin:8px 0 0}
+button{font:600 15px/1 'Inter Tight',Arial,sans-serif;background:#1C300B;color:#F4F9D1;border:0;border-radius:999px;padding:11px 18px;cursor:pointer}
+button.alt{background:#DAFF6B;color:#1C300B}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #9DAE7E;outline-offset:2px}
+input{font:inherit;padding:9px 12px;border:1px solid #9DAE7E;border-radius:8px;max-width:100%}
+code.key{display:block;padding:12px;background:#F4F9D1;border-radius:8px;font-size:15px;user-select:all;overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+form{margin:0}`;
+
+/** The ribbon on every staging page, so nobody mistakes it for the live tool. */
+export const RIBBON =
+  '<div role="note" aria-label="Staging" style="position:fixed;z-index:2147483646;left:50%;bottom:10px;transform:translateX(-50%);max-width:calc(100% - 24px);box-sizing:border-box;background:#B3261E;color:#fff;font:700 13px/1.3 Arial,sans-serif;letter-spacing:.04em;padding:7px 14px;border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.25);text-align:center">STAGING · test data, not the live feedback tool · <a href="/__staging/" style="color:#fff">Staging tools</a></div>';
+
+// The test page can carry another project's widget options (e.g. ?project=requests for its types and "Which part?").
+export const TEST_PAGE_PROJECTS = [TEST_PROJECT, 'requests', 'ads', 'cards', 'v1'];
+
+function page(title, body, { status = 200, widget = false } = {}) {
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow"><title>[STAGING] ${esc(title)} · Feedback</title><style>${STYLE}</style></head><body>${RIBBON}
+<main><p class="muted"><a href="/admin">Feedback admin (staging)</a> · <a href="${TEST_PATH}">Test page</a> · <a href="/__staging/outbox">Outbox</a> · <a href="/__staging/">Staging tools</a></p>${body}</main>
+${widget ? `<script src="/widget.js" data-project="${esc(widget)}" defer></script>` : ''}</body></html>`,
+  { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' } });
+}
+
+/** Add the ribbon to an HTML response (staging only). */
+export async function withRibbon(res) {
+  if (!(res.headers.get('content-type') || '').includes('text/html') || !res.body) return res;
+  const html = await res.text();
+  if (html.includes('aria-label="Staging"')) return new Response(html, res);
+  const out = html.replace(/<title>/i, '<title>[STAGING] ').replace(/<body([^>]*)>/i, (m) => m + RIBBON);
+  const headers = new Headers(res.headers);
+  headers.delete('etag');
+  headers.delete('content-length');
+  return new Response(out, { status: res.status, headers });
+}
+
+const testCookie = (value, maxAge) => `${TEST_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
+
+/**
+ * Every /__staging/ path. `signedIn` is who is signed in (test or real person), or null. 404 in production.
+ * `opsEvent(env, ctx, body)` applies a pretend Ops report (src/opsync.js; passed in to keep this file free of the API).
+ */
+export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent } = {}) {
+  if (!isStaging(env) || !env.DB) return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+  await ensureSchema(env.DB);
+  await stagingTables(env);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method;
+  const form = (request.headers.get('content-type') || '').includes('application/x-www-form-urlencoded');
+  const body = async () => (form ? Object.fromEntries(await request.formData()) : await request.json().catch(() => ({})));
+
+  if (path === '/__staging/test-login' && method === 'POST') {
+    const b = await body();
+    const as = String(b.as || '').trim().toLowerCase();
+    const allowed = (await hasCiKey(request, env)) || (sameOrigin(request, url) && !!(await realOwner(request, env)));
+    if (!allowed) return json({ error: 'A CI key (X-Staging-Key) or an owner signed in with their own account is required.' }, 403);
+    if (!TEST_EMAILS.includes(as)) return json({ error: 'Not a staging test person.', people: TEST_EMAILS }, 400);
+    const cookie = testCookie(await mintTestSession(env, as), TEST_SESSION_SECONDS);
+    if (form) return new Response(null, { status: 303, headers: { location: '/admin', 'set-cookie': cookie, 'cache-control': 'no-store' } });
+    return json({ ok: true, email: as, expires_in: TEST_SESSION_SECONDS }, 200, { 'set-cookie': cookie });
+  }
+  if (path === '/__staging/test-logout' && method === 'POST') {
+    if (!sameOrigin(request, url) && !(await hasCiKey(request, env))) return json({ error: 'Request blocked.' }, 403);
+    return new Response(null, { status: 303, headers: { location: '/__staging/', 'set-cookie': testCookie('', 0), 'cache-control': 'no-store' } });
+  }
+  if (path === '/__staging/reset' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b = await body();
+    return json({ ok: true, ...(await resetStaging(env, { seed: !!b.seed })) });
+  }
+  if (path === '/__staging/seed' && method === 'POST') {
+    const owner = sameOrigin(request, url) ? await realOwner(request, env) : null;
+    if (!owner && !(await hasCiKey(request, env))) return json({ error: 'Only an owner or a CI key can do this.' }, 403);
+    await resetStaging(env, { seed: true });
+    if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
+    return json({ ok: true });
+  }
+  if (path === '/__staging/ops-event' && method === 'POST') {
+    const ci = await hasCiKey(request, env);
+    const owner = !ci && sameOrigin(request, url) ? await realOwner(request, env) : null;
+    if (!ci && !owner) return json({ error: 'A CI key (X-Staging-Key) or an owner signed in with their own account is required.' }, 403);
+    const b = await body();
+    const r = await opsEvent(env, ctx, { feedback_id: Number(b.feedback_id), autofix_id: Number(b.autofix_id) || 9000 + Number(b.feedback_id),
+      event: String(b.event || ''), live_since: b.live_since || new Date().toISOString() });
+    if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
+    return json(r.body, r.status);
+  }
+  if (path === '/__staging/outbox.json' && method === 'GET') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
+    return json({ emails: results });
+  }
+
+  // Everything else needs a sign-in (real or test), like the rest of the tool.
+  if (!signedIn) return method === 'GET'
+    ? new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } })
+    : json({ error: 'Please sign in.' }, 401);
+
+  if (path === TEST_PATH && method === 'GET') {
+    const project = TEST_PAGE_PROJECTS.includes(url.searchParams.get('project')) ? url.searchParams.get('project') : TEST_PROJECT;
+    return page('Test page', `<h1>Staging test page</h1>
+<p>A page with the feedback widget on it (project <strong>${esc(project)}</strong>; try <a href="?project=requests">requests</a> for its own types and
+“Which part?”). Use <strong>Give feedback</strong> on the side of the page.
+Feedback sent here stays on staging.</p>
+<section id="first"><h2>First section</h2><p>Some text to give feedback about.</p></section>
+<section id="second"><h2>Secton two</h2><p>A heading with a typo, for testing.</p></section>
+<section id="third"><h2>Third section</h2><p>More text.</p></section>`, { widget: project });
+  }
+  if (path === '/__staging/outbox' && method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
+    return page('Outbox', `<h1>Outbox</h1><p>Emails the tool would have sent to authors (newest first). On staging nothing is emailed.</p>
+${results.length ? results.map((m) => `<div class="card"><strong>${esc(m.subject)}</strong><div class="muted">To ${esc(m.to_email)} · ${esc(m.created_at.replace('T', ' ').slice(0, 16))} UTC</div><pre>${esc(m.text)}</pre></div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
+  }
+
+  const owner = await realOwner(request, env);
+  if (path === '/__staging/keys' && method === 'POST') {
+    if (!owner || !sameOrigin(request, url)) return json({ error: 'Only an owner, signed in with their own account, can do this.' }, 403);
+    const b = Object.fromEntries(await request.formData());
+    if (b.revoke) {
+      await env.DB.prepare('UPDATE staging_test_keys SET revoked_at = ? WHERE hash = ? AND revoked_at IS NULL').bind(new Date().toISOString(), String(b.revoke)).run();
+      return new Response(null, { status: 303, headers: { location: '/__staging/' } });
+    }
+    const raw = new Uint8Array(32);
+    crypto.getRandomValues(raw);
+    const key = 'stgkey_' + b64u(raw);
+    const label = String(b.label || 'GitHub Actions').slice(0, 80);
+    await env.DB.prepare('INSERT INTO staging_test_keys (hash, label, created_by, created_at) VALUES (?, ?, ?, ?)').bind(await sha256(key), label, owner, new Date().toISOString()).run();
+    return page('New CI key', `<h1>Your new CI key</h1>
+<p>Copy it now: it is shown <strong>only once</strong> and only its fingerprint is stored. Don't paste it into chat or email.</p>
+<code class="key">${esc(key)}</code>
+<h2>Add it to GitHub (one time)</h2>
+<ol><li>Open <a href="https://github.com/Overyondrdev/yondr-feedback/settings/secrets/actions/new" rel="noreferrer" target="_blank">github.com/Overyondrdev/yondr-feedback → Settings → Secrets and variables → Actions → New repository secret</a>.</li>
+<li>Name: <strong>STAGING_TEST_SESSION_KEY</strong></li><li>Secret: paste the key above, then <strong>Add secret</strong>.</li></ol>
+<p>The end-to-end tests run against staging from then on. Revoke a key any time on the <a href="/__staging/">staging tools</a> page.</p>`);
+  }
+  if (path === '/__staging' && method === 'GET') {
+    const keys = owner ? (await env.DB.prepare('SELECT hash, label, created_at, last_used_at FROM staging_test_keys WHERE revoked_at IS NULL ORDER BY created_at DESC').all()).results : [];
+    const acting = !!(await stagingTestUser(request, env));
+    return page('Staging tools', `<h1>Staging: Feedback tool</h1>
+<p>This is the <strong>staging twin</strong> of the feedback tool: the next version of the code, with fictional people and feedback.
+Try changes here before they go live. Nothing here touches live feedback, and nothing is sent to Yondr Ops or emailed.</p>
+<p class="muted">You are signed in as <strong>${esc(signedIn)}</strong>${acting ? ' (a staging test person)' : ''}.</p>
+${acting ? `<form method="post" action="/__staging/test-logout"><button type="submit" class="alt">Stop acting as ${esc(signedIn)}</button></form>` : ''}
+<p><a href="${TEST_PATH}">Open the test page with the widget</a> · <a href="/admin">Open the admin</a> · <a href="/__staging/outbox">Outbox (emails to authors)</a></p>
+${owner ? `<h2>Try it as someone else</h2><p>Sign in as one of the fictional test people (for 2 hours, on staging only).</p>
+<div class="row">${Object.values(TEST_PEOPLE).map((p) => `<form method="post" action="/__staging/test-login"><input type="hidden" name="as" value="${esc(p.email)}"><button type="submit">${esc(p.name)} · ${esc(p.role || 'staff')}</button></form>`).join('')}</div>
+<h2>Pretend Yondr Ops fixed something</h2><p>What happens to a feedback item when its automatic fix is verified, reverted or rejected.</p>
+<form method="post" action="/__staging/ops-event" class="row"><label for="fid">Item #</label><input id="fid" name="feedback_id" inputmode="numeric" size="5" required>
+<label for="ev">Event</label><select id="ev" name="event"><option value="verified">Fix verified (live)</option><option value="reverted">Fix reverted</option><option value="rejected">Fix rejected by an owner</option></select><button type="submit">Send</button></form>
+<h2>Sample data</h2><form method="post" action="/__staging/seed"><button type="submit" class="alt">Start again with the sample feedback</button></form>
+<h2>CI keys for the end-to-end tests</h2>
+<p>The automatic tests sign in as the test people with a CI key, kept as the GitHub secret <strong>STAGING_TEST_SESSION_KEY</strong>.</p>
+${keys.map((k) => `<div class="card row"><span><strong>${esc(k.label)}</strong> · created ${esc(k.created_at.slice(0, 10))} · last used ${esc(k.last_used_at ? k.last_used_at.replace('T', ' ').slice(0, 16) : 'never')}</span><form method="post" action="/__staging/keys"><input type="hidden" name="revoke" value="${esc(k.hash)}"><button type="submit" class="alt">Revoke</button></form></div>`).join('')}
+<form method="post" action="/__staging/keys" class="row"><label for="label">Label</label><input id="label" name="label" value="GitHub Actions" maxlength="80"><button type="submit">Create a CI key</button></form>`
+    : '<p class="muted">Owners signed in with their own account also see the test sign-in, the Ops simulator and the CI key tools here.</p>'}`);
+  }
+  return json({ error: 'Not found' }, 404);
+}
