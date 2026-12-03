@@ -104,7 +104,9 @@ preselected from the screen): Home, search & browsing (`browse`; `/`, `/search`,
 `/downloads`) · Typography & type tester (`fonts`) · Asset requests, "Can't find it?" (`requests`; `/requests`) · Upload &
 import (`upload`; `/upload`) · Review & manage (`review`; `/manage`) · Insights (`insights`) · People & roles
 (`people`) · Settings & usage (`settings`) · or *Not sure / other* (no topic). Not private: the page title and headings
-are sent as for the website.
+are sent as for the website. On an asset page the library calls `setAsset(<asset id>, <title>)`, so those items carry the asset;
+the admin shows it with **Open the asset** (`https://<the page's host>/a/<id>`, Asset Library hosts only; `assetLinkOf` in
+`public/admin.js`).
 
 ### Feedback on one asset, without JavaScript
 

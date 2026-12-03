@@ -148,3 +148,21 @@ test('the author turns off "Email me about my feedback"', async ({ browser }) =>
   expect(me.email_me).toBe(false);
   await page.context().close();
 });
+
+test('Asset Library feedback about one asset: the admin shows it and links to the asset', async ({ browser }) => {
+  const staff = await pageAs(browser, P.staff);
+  const url = 'https://staging-assets.overyondrdev.com/a/smpdeckedu/sample-deck-school-introduction';
+  const r = await call(staff, 'POST', 'feedback', { project: 'assets', asset: 'smpdeckedu', assetLabel: 'Sample deck: School introduction', type: 'content',
+    priority: 'normal', message: 'e2e: the deck title needs updating', url, path: '/a/smpdeckedu/sample-deck-school-introduction', pageTitle: 'Asset Library', context: {}, screenshots: [] });
+  expect(r.status()).toBe(201);
+  const id = (await r.json()).id;
+  await staff.context().close();
+  const page = await pageAs(browser, P.admin);
+  await page.goto('/admin#inbox');
+  const row = page.locator(`button.it[data-id="${id}"]`);
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.locator('dd b', { hasText: 'Sample deck: School introduction' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Open the asset' })).toHaveAttribute('href', 'https://staging-assets.overyondrdev.com/a/smpdeckedu');
+  await page.context().close();
+});
