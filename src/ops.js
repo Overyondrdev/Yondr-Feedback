@@ -2,6 +2,11 @@
 //   POST /api/autofix/feedback  every new item, and every admin change of type or priority. Ops triages it for the
 //                               auto-fix engine (only objective bugs can be fixed automatically; the rules are in
 //                               the ops README "Auto-fix"). Ops decides; this side only reports.
+//                               Also (reason "status") when an item is closed (Done / Won't do) or reopened, and (reason
+//                               "deleted", status "deleted") when an item is deleted or withdrawn: Ops stops a queued fix
+//                               and tells the owners about one already under way. Changes Ops itself made
+//                               (src/opsync.js) are never reported back.
+// Nothing is ever sent from the staging twin (STAGING = "1").
 //   POST /api/events            `feedback_critical` when an item is created as, or changed to, critical (any type);
 //                               `client_errors` when a project's browser errors in the last 15 minutes cross a
 //                               multiple of 10 (src/client-errors.js).
@@ -10,6 +15,8 @@
 // PRIVACY: no personal data leaves this Worker (bug reports may become PUBLIC GitHub issues). No author, assignee, voter
 // or commenter; e-mail addresses, phone numbers, street addresses and postcodes, and secrets in URLs or text are
 // redacted (redact() below); screenshots are referenced by their path here (which needs a Yondr sign-in), never sent.
+import { isStaging } from './staging.js';
+
 export const OPS_URL = 'https://ops.overyondrdev.com';
 export const ADMIN_URL = 'https://feedback.overyondrdev.com/admin';
 
@@ -56,7 +63,7 @@ export function redact(s) {
 export function opsPayload(item, attachments = [], reason = 'created') {
   return {
     feedback_id: item.id,
-    reason, // created | updated
+    reason, // created | updated | status | deleted
     project: item.project || item.site || null,
     asset: redact(clip(item.asset, 200)) || null,
     type: item.type,
@@ -93,10 +100,14 @@ export function criticalEvent(item) {
  * @param next the item after
  * @returns { triage: boolean, critical: boolean }
  */
+export const CLOSED = ['done', 'wont_do'];
 export function opsCallsFor(prev, next) {
-  if (!prev) return { triage: true, critical: next.priority === 'critical' };
+  if (!prev) return { triage: true, critical: next.priority === 'critical', status: false };
+  if (!next) return { triage: false, critical: false, status: true }; // deleted or withdrawn
   const typeOrPriority = prev.type !== next.type || prev.priority !== next.priority;
-  return { triage: typeOrPriority, critical: next.priority === 'critical' && prev.priority !== 'critical' };
+  // Closed (Done / Won't do) or reopened: Ops may have to stop a fix, or may start one again.
+  const closing = prev.status !== next.status && (CLOSED.includes(prev.status) || CLOSED.includes(next.status));
+  return { triage: typeOrPriority, critical: next.priority === 'critical' && prev.priority !== 'critical', status: closing && !typeOrPriority };
 }
 
 async function post(env, path, body) {
@@ -114,14 +125,17 @@ async function post(env, path, body) {
  * Returns the background promise (tests await it; the Worker hands it to ctx.waitUntil).
  */
 export function notifyOps(env, ctx, prev, next, attachments = []) {
-  if (!env.OPS_INGEST_TOKEN || !next) return null;
+  if (!env.OPS_INGEST_TOKEN || isStaging(env) || (!next && !prev)) return null;
   const calls = opsCallsFor(prev, next);
   const jobs = [];
-  if (calls.triage) jobs.push(post(env, '/api/autofix/feedback', opsPayload(next, attachments, prev ? 'updated' : 'created')));
-  if (calls.critical) jobs.push(post(env, '/api/events', criticalEvent(next)));
+  if (!next) jobs.push(post(env, '/api/autofix/feedback', opsPayload({ ...prev, status: 'deleted' }, attachments, 'deleted')));
+  else if (calls.triage) jobs.push(post(env, '/api/autofix/feedback', opsPayload(next, attachments, prev ? 'updated' : 'created')));
+  else if (calls.status) jobs.push(post(env, '/api/autofix/feedback', opsPayload(next, attachments, 'status')));
+  if (next && calls.critical) jobs.push(post(env, '/api/events', criticalEvent(next)));
   if (!jobs.length) return null;
+  const id = (next || prev).id;
   const p = Promise.allSettled(jobs).then((rs) => {
-    for (const r of rs) if (r.status === 'rejected') console.error('ops notify failed', next.id, r.reason && r.reason.message);
+    for (const r of rs) if (r.status === 'rejected') console.error('ops notify failed', id, r.reason && r.reason.message);
   });
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p);
   return p;
@@ -147,7 +161,7 @@ export function clientErrorsEvent(project, count, samples = [], windowMinutes = 
 
 /** Send a client_errors event in the background. Never throws; does nothing without OPS_INGEST_TOKEN. */
 export function forwardClientErrors(env, ctx, event) {
-  if (!env.OPS_INGEST_TOKEN) return null;
+  if (!env.OPS_INGEST_TOKEN || isStaging(env)) return null;
   const p = post(env, '/api/events', event).catch((e) => console.error('ops client_errors failed', event.project, e && e.message));
   if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p);
   return p;

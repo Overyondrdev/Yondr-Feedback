@@ -1,0 +1,53 @@
+// Shared by the end-to-end tests. Test people come from src/test-people.js (fictional; staging only).
+import { expect, request as pwRequest } from '@playwright/test';
+import { TEST_PEOPLE } from '../src/test-people.js';
+
+export const BASE = (process.env.STAGING_URL || 'https://staging-feedback.overyondrdev.com').replace(/\/+$/, '');
+// Never run against the live tool: these tests empty the database they run against.
+if (!/^https:\/\/staging-[\w-]+\.overyondrdev\.com$/.test(BASE)) throw new Error(`e2e: ${BASE} is not a staging host`);
+export const KEY = process.env.STAGING_TEST_SESSION_KEY || '';
+if (!KEY) throw new Error('e2e: set STAGING_TEST_SESSION_KEY (a staging CI key; README "Staging")');
+export const LIVE = 'https://feedback.overyondrdev.com';
+export const TEST_PAGE = '/__staging/test-page';
+
+export const P = Object.fromEntries(Object.entries(TEST_PEOPLE).map(([k, p]) => [k, p.email]));
+const proxy = process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY } } : {};
+const launch = process.env.E2E_CHROME ? { launchOptions: { executablePath: process.env.E2E_CHROME } } : {};
+export { launch };
+
+/** An API client outside any browser (setup, reset, outbox). */
+export const api = (opts = {}) => pwRequest.newContext({ baseURL: BASE, ...proxy, ...opts });
+
+async function staging(method, path, data) {
+  const ctx = await api();
+  const res = await ctx.fetch(path, { method, headers: { 'x-staging-key': KEY }, data });
+  const body = await res.text();
+  await ctx.dispose();
+  if (!res.ok()) throw new Error(`${path} failed: ${res.status()} ${body}`);
+  return JSON.parse(body);
+}
+/** Empty staging and recreate the test people (Ada owner, Ben admin) and, with seed, the sample items. */
+export const reset = (seed = false) => staging('POST', '/__staging/reset', { seed });
+/** Emails the tool would have sent (newest first). */
+export const outbox = async () => (await staging('GET', '/__staging/outbox.json')).emails;
+/** Pretend Yondr Ops reported an auto-fix event for an item (same code as the real Ops call). */
+export const opsEvent = (feedbackId, event) => staging('POST', '/__staging/ops-event', { feedback_id: feedbackId, event });
+
+/** Sign a browser context in as a test person (sets the staging-only test session cookie). */
+export async function signInAs(context, email) {
+  await context.clearCookies();
+  const res = await context.request.post('/__staging/test-login', { headers: { 'x-staging-key': KEY }, data: { as: email } });
+  expect(res.status(), `test sign-in as ${email}`).toBe(200);
+}
+
+/** A new page signed in as this person. */
+export async function pageAs(browser, email, options = {}) {
+  const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 900 }, ...proxy, ...options });
+  await signInAs(context, email);
+  return context.newPage();
+}
+
+/** A JSON call from a signed-in page's context, as the widget sends it (Origin + CSRF header). */
+export const call = (page, method, path, data) =>
+  page.context().request.fetch('/api/' + path, { method, headers: { origin: BASE, 'x-yondr-feedback': '1', 'content-type': 'application/json' },
+    data: data === undefined ? undefined : JSON.stringify(data) });

@@ -8,12 +8,16 @@
 //         header that forces a CORS preflight, AND an allowed Origin header.
 
 export const ORIGIN_RE = /^https:\/\/([a-z0-9-]+\.)*overyondrdev\.com$/;
+// The staging twin (STAGING = "1", src/staging.js) answers only https://staging-*.overyondrdev.com (the staging twins of
+// the portals and its own test page), so a live page can never write into staging. Production is unchanged.
+export const STAGING_ORIGIN_RE = /^https:\/\/staging-[a-z0-9-]+\.overyondrdev\.com$/;
 export const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 export const CSRF_HEADER = 'x-yondr-feedback';
 export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function isAllowedOrigin(origin, env = {}) {
   if (!origin || typeof origin !== 'string') return false;
+  if (env.STAGING === '1') return STAGING_ORIGIN_RE.test(origin) || (!!env.DEV_EMAIL && LOCAL_ORIGIN_RE.test(origin));
   if (ORIGIN_RE.test(origin)) return true;
   return !!env.DEV_EMAIL && LOCAL_ORIGIN_RE.test(origin);
 }

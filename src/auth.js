@@ -1,4 +1,5 @@
 import { yondrUser } from './yondr-session.js';
+import { stagingTestUser } from './staging.js';
 
 // Identity: the Yondr Google sign-in session (yondr_session cookie on .overyondrdev.com, issued by
 // auth.overyondrdev.com and verified by ./yondr-session.js). There is no Cloudflare Access fallback.
@@ -14,6 +15,9 @@ export async function currentUser(request, env) {
     const as = request.headers.get('x-dev-email');
     return { email: String(as || env.DEV_EMAIL).trim().toLowerCase(), name: null };
   }
+  // Staging only (STAGING = "1"): a fictional test person's yondr_test_session (src/staging.js). Always null in production.
+  const test = await stagingTestUser(request, env);
+  if (test) return test;
   return yondrUser(request, env);
 }
 

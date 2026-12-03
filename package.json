@@ -10,13 +10,18 @@
   },
   "scripts": {
     "build": "node scripts/build-static.mjs",
-    "check": "npm run build && node scripts/check.mjs",
+    "check": "npm run build && node scripts/check.mjs && node scripts/check-staging.mjs",
     "test": "npm run build && node --test --no-warnings \"test/*.test.js\"",
     "dev": "wrangler dev --local",
     "deploy:dry": "wrangler deploy --dry-run --outdir .wrangler/dry-run",
-    "deploy": "npm run check && npm test && wrangler deploy"
+    "deploy": "npm run check && npm test && wrangler deploy",
+    "check:staging": "node scripts/check-staging.mjs",
+    "deploy:staging": "npm run check && npm test && wrangler deploy --env staging && node scripts/after-staging-deploy.mjs",
+    "seed:staging": "node scripts/seed-staging.mjs",
+    "e2e:staging": "playwright test --config e2e/playwright.config.mjs"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "wrangler": "^4.166.0"
   },
   "overrides": {

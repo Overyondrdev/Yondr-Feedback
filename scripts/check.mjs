@@ -29,7 +29,7 @@ const wr = readFileSync(join(ROOT, 'wrangler.jsonc'), 'utf8');
 if (!/"workers_dev":\s*false/.test(wr)) problems.push('wrangler.jsonc: workers_dev must be false');
 if (!/"preview_urls":\s*false/.test(wr)) problems.push('wrangler.jsonc: preview_urls must be false');
 if (/DEV_EMAIL/.test(wr)) problems.push('wrangler.jsonc: DEV_EMAIL must never be configured (local .dev.vars only)');
-if (/overyondr\.com"/.test(wr.replace(/ALLOWED_EMAIL_DOMAINS": "overyondr\.com"/, ''))) problems.push('wrangler.jsonc: no overyondr.com routes before cutover');
+if (/overyondr\.com"/.test(wr.replace(/ALLOWED_EMAIL_DOMAINS": "overyondr\.com"/g, ''))) problems.push('wrangler.jsonc: no overyondr.com routes before cutover');
 
 // 3. Session verifier copy (CI also compares it byte-for-byte with the auth Worker's source of truth)
 if (!readFileSync(join(ROOT, 'src/yondr-session.js'), 'utf8').includes('Source of truth: overyondr-website-v1/auth/src/session.js'))
@@ -48,7 +48,14 @@ for (const f of files.filter((f) => /\.(m?js|json|jsonc|md|html|css|sql|yml|yaml
   if (SQUARESPACE.test(text) && f !== 'scripts/check.mjs') problems.push(`${f}: references a Squarespace host`);
 }
 
-// 5. Secrets in tracked files (API keys, tokens, webhook URLs, private keys): scripts/secret-scan.mjs, also run alone.
+// 5. The people directory KV (DIRECTORY, owned by yondr-auth) is read-only here: only src/people.js, `get` only.
+for (const f of files.filter((f) => /^src\/.*\.js$/.test(f))) {
+  const text = readFileSync(join(ROOT, f), 'utf8');
+  if (/DIRECTORY\s*\.\s*(put|delete|list)\b/.test(text) || /DIRECTORY\s*\[/.test(text)) problems.push(`${f}: the DIRECTORY KV is read-only (get only)`);
+  if (f !== 'src/people.js' && /env\.DIRECTORY\b/.test(text)) problems.push(`${f}: only src/people.js reads the DIRECTORY KV`);
+}
+
+// 6. Secrets in tracked files (API keys, tokens, webhook URLs, private keys): scripts/secret-scan.mjs, also run alone.
 problems.push(...scanRepo(ROOT).problems);
 
 if (problems.length) {

@@ -101,6 +101,41 @@ export const SCHEMA = [
     n INTEGER NOT NULL,
     PRIMARY KEY (user_key, hour)
   )`,
+  // Tool settings changed by owners in the admin (src/settings.js), e.g. page_visibility = own | staff.
+  `CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+  )`,
+  // Each person's "Email me about my feedback" choice (src/notify.js). No row = on (the default).
+  `CREATE TABLE IF NOT EXISTS notify_prefs (
+    email TEXT PRIMARY KEY,
+    email_me INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+  )`,
+  // News for an item's author (a reply or a status change), sent as at most one email per item per hour
+  // (src/notify.js). outcome: sent | off (they turned emails off) | gone (item deleted) | failed | expired.
+  `CREATE TABLE IF NOT EXISTS author_notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    feedback_id INTEGER NOT NULL,
+    recipient TEXT NOT NULL,
+    kind TEXT NOT NULL,                  -- status | comment
+    detail TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    outcome TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS author_notices_pending ON author_notices(sent_at, id)`,
+  `CREATE INDEX IF NOT EXISTS author_notices_item ON author_notices(feedback_id, recipient, sent_at)`,
+  // What Yondr Ops told this tool about auto-fixes (src/opsync.js): one row per fix and event, so a retry is a no-op.
+  `CREATE TABLE IF NOT EXISTS ops_syncs (
+    autofix_id INTEGER NOT NULL,
+    event TEXT NOT NULL,                 -- verified | reverted | rejected
+    feedback_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (autofix_id, event)
+  )`,
 ];
 
 // Columns added after the first release (2026-11, universal feedback tool). SQLite has no ADD COLUMN IF NOT EXISTS,

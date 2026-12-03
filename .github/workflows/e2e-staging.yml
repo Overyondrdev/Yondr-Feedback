@@ -1,0 +1,56 @@
+name: E2E (staging)
+
+# End-to-end tests against the staging twin, https://staging-feedback.overyondrdev.com (never the live tool).
+# Runs after a staging deploy (`npm run deploy:staging` sends the `staging-deployed` event), on demand, and nightly.
+# Needs ONE repository secret, STAGING_TEST_SESSION_KEY: a staging CI key (README "Staging"). Until it exists, the
+# run is skipped with a notice. The tests empty staging first; the sample feedback is seeded again afterwards.
+
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [staging-deployed]
+  schedule:
+    - cron: '29 7 * * 1-5'
+
+permissions:
+  contents: read
+
+# Every run resets the same staging database: one at a time, never cancelled half-way.
+concurrency:
+  group: e2e-staging
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: e2e
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STAGING_TEST_SESSION_KEY: ${{ secrets.STAGING_TEST_SESSION_KEY }}
+    steps:
+      - name: Check for the staging CI key
+        id: key
+        run: |
+          if [ -z "$STAGING_TEST_SESSION_KEY" ]; then
+            echo "::notice title=E2E skipped::The STAGING_TEST_SESSION_KEY secret isn't set yet. An owner creates it at https://staging-feedback.overyondrdev.com/__staging/ (README: Staging)."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Actions are pinned to commit SHAs (version in the comment); Dependabot keeps them current.
+      - if: steps.key.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: steps.key.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.key.outputs.ready == 'true'
+        run: npm ci
+      - if: steps.key.outputs.ready == 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.key.outputs.ready == 'true'
+        run: npm run e2e:staging -- --trace off
+      # Leave staging with the sample feedback for people trying changes by hand.
+      - if: always() && steps.key.outputs.ready == 'true'
+        run: npm run seed:staging

@@ -4,7 +4,10 @@
 // The caller (index.js) has already checked the Yondr sign-in and passes the user in.
 import { ensureSchema } from './schema.js';
 import { roleOf } from './auth.js';
-import { notifyOps } from './ops.js';
+import { notifyOps, opsCallsFor } from './ops.js';
+import { emailMe, emailMode, maybeFlush, queueNotice, setEmailMe } from './notify.js';
+import { getSettings, setSetting, validSetting } from './settings.js';
+import { namesFor } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
 
 const TYPES = ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other'];
@@ -214,16 +217,22 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx) {
   if (!sets.length) return err(400, 'Nothing to change');
   await env.DB.prepare(`UPDATE feedback SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...args, now(), id).run();
   await log(env.DB, id, user.email, 'updated', changes);
-  // A new type or priority can change what ops does with it (e.g. reclassified as a bug, or now critical).
-  if (env.OPS_INGEST_TOKEN && ('type' in changes || 'priority' in changes)) {
-    const next = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
-    const { results: att } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ? ORDER BY created_at').bind(id).all();
-    notifyOps(env, ctx, fb, next, att);
+  // A new type or priority can change what ops does with it (e.g. reclassified as a bug, or now critical); closing or
+  // reopening an item can stop or restart an auto-fix (src/ops.js opsCallsFor).
+  const next = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
+  if (env.OPS_INGEST_TOKEN) {
+    const calls = opsCallsFor(fb, next);
+    if (calls.triage || calls.status || calls.critical) {
+      const { results: att } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ? ORDER BY created_at').bind(id).all();
+      notifyOps(env, ctx, fb, next, att);
+    }
   }
+  // The author hears about a new status (src/notify.js: at most one email per item per hour; never for their own change).
+  if ('status' in changes) await queueNotice(env, ctx, next, user.email, 'status', { from: fb.status, to: next.status });
   return getFeedback(id, env, user, isAdmin);
 }
 
-async function deleteFeedback(id, env, user, isAdmin) {
+async function deleteFeedback(id, env, user, isAdmin, ctx) {
   const fb = await canSee(env.DB, user, isAdmin, id);
   if (!fb) return err(404, 'Not found');
   if (!isAdmin && !(fb.author_email === user.email && fb.status === 'new')) return err(403, 'Only new items can be withdrawn.');
@@ -232,10 +241,12 @@ async function deleteFeedback(id, env, user, isAdmin) {
   await env.DB.batch(['attachments', 'comments', 'votes'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE feedback_id = ?`).bind(id))
     .concat([env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(id)]));
   await log(env.DB, id, user.email, 'deleted', { title: fb.title, message: clip(fb.message, 200) });
+  // Ops stops a queued auto-fix for it (src/ops.js).
+  if (env.OPS_INGEST_TOKEN) notifyOps(env, ctx, fb, null, results);
   return json({ ok: true });
 }
 
-async function addComment(id, req, env, user, isAdmin) {
+async function addComment(id, req, env, user, isAdmin, ctx) {
   const fb = await canSee(env.DB, user, isAdmin, id);
   if (!fb) return err(404, 'Not found');
   const b = await req.json().catch(() => ({}));
@@ -247,14 +258,18 @@ async function addComment(id, req, env, user, isAdmin) {
     env.DB.prepare('UPDATE feedback SET comment_count = comment_count + 1, updated_at = ? WHERE id = ?').bind(now(), id),
   ]);
   await log(env.DB, id, user.email, internal ? 'noted' : 'commented', {});
+  await queueNotice(env, ctx, fb, user.email, 'comment', { body, internal: !!internal });
   return getFeedback(id, env, user, isAdmin);
 }
 
 async function vote(id, req, env, user, isAdmin) {
-  const fb = await canSee(env.DB, user, isAdmin, id);
+  let fb = await canSee(env.DB, user, isAdmin, id);
+  // With "Staff can see everyone's feedback on a page" on, anyone may +1 (or take back their +1) instead of duplicating.
+  const plusOnly = !fb && (await getSettings(env.DB)).page_visibility === 'staff';
+  if (plusOnly) fb = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
   if (!fb) return err(404, 'Not found');
   const { value } = await req.json().catch(() => ({}));
-  const v = value === 1 || value === -1 ? value : 0;
+  const v = value === 1 || (value === -1 && !plusOnly) ? value : 0;
   if (v) {
     await env.DB.prepare('INSERT INTO votes (feedback_id, email, value, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(feedback_id, email) DO UPDATE SET value = excluded.value, created_at = excluded.created_at')
       .bind(id, user.email, v, now()).run();
@@ -297,6 +312,64 @@ async function stats(env) {
     byDay: byDay.results, topPages: topPages.results, topAssets: topAssets.results, topVoted: topVoted.results, people: people.results,
     recent: recent.results.map((a) => ({ ...a, detail: JSON.parse(a.detail || '{}') })),
   });
+}
+
+// ------------------------------------------------------------ everyone's feedback on a page (setting)
+// GET feedback/page?project=&path=&asset=  Only with page_visibility = staff (src/settings.js); otherwise
+// { enabled: false, items: [] }. Other people's items on the same page (or the same asset), newest open first, with the
+// author's NAME from the directory (never an email address) and no screenshots, comments, assignee or page context.
+export const PAGE_FIELDS = ['id', 'project', 'asset', 'asset_label', 'path', 'type', 'priority', 'status', 'title', 'score', 'comment_count', 'created_at'];
+async function pageFeedback(url, env, user) {
+  const settings = await getSettings(env.DB);
+  if (settings.page_visibility !== 'staff') return json({ enabled: false, items: [] });
+  const q = url.searchParams;
+  const project = cleanProject(q.get('project'));
+  if (!project) return err(400, 'project is required.');
+  const asset = cleanAsset(q.get('asset'));
+  const path = clip(q.get('path') || '', 1000);
+  const where = ['COALESCE(f.project, f.site) = ?'];
+  const args = [project];
+  if (asset) { where.push('f.asset = ?'); args.push(asset); } else { where.push('f.path = ?', 'f.asset IS NULL'); args.push(path); }
+  const { results } = await env.DB.prepare(`SELECT f.*, (SELECT value FROM votes v WHERE v.feedback_id = f.id AND v.email = ?) AS my_vote FROM feedback f
+    WHERE ${where.join(' AND ')} ORDER BY CASE WHEN f.status IN ('done', 'wont_do') THEN 1 ELSE 0 END, f.score DESC, f.created_at DESC LIMIT 50`)
+    .bind(user.email, ...args).all();
+  const names = await namesFor(env, [...new Set(results.map((r) => r.author_email))]);
+  return json({ enabled: true, items: results.map((r) => ({
+    ...Object.fromEntries(PAGE_FIELDS.map((k) => [k, r[k]])),
+    message: clip(r.message, 1000),
+    mine: r.author_email === user.email,
+    author_name: r.author_email === user.email ? 'You' : names[r.author_email],
+    my_vote: r.my_vote || 0,
+  })) });
+}
+
+async function me(req, env, user, role) {
+  if (req.method === 'PATCH') {
+    const b = await req.json().catch(() => ({}));
+    if (typeof b.email_me !== 'boolean') return err(400, 'Send { email_me: true | false }.');
+    await setEmailMe(env.DB, user.email, b.email_me);
+  } else if (req.method !== 'GET') return err(405, 'Method not allowed');
+  const settings = await getSettings(env.DB);
+  return json({ email: user.email, name: user.name || null, role, isAdmin: !!role,
+    email_me: await emailMe(env.DB, user.email), emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
+}
+
+async function settingsRoute(req, env, user, role) {
+  if (req.method === 'PATCH') {
+    if (role !== 'owner') return err(403, 'Only an owner can change settings.');
+    const b = await req.json().catch(() => ({}));
+    for (const [k, val] of Object.entries(b || {})) {
+      const v = validSetting(k, val);
+      if (v.error) return err(400, v.error);
+    }
+    const before = await getSettings(env.DB);
+    for (const [k, val] of Object.entries(b)) {
+      if (before[k] === val) continue;
+      await setSetting(env.DB, k, val, user.email);
+      await log(env.DB, null, user.email, 'setting_changed', { key: k, from: before[k], to: val });
+    }
+  } else if (req.method !== 'GET') return err(405, 'Method not allowed');
+  return json({ settings: await getSettings(env.DB), emails_on: emailMode(env) !== 'off', email_mode: emailMode(env) });
 }
 
 // ------------------------------------------------------------ AI summary
@@ -400,7 +473,11 @@ export async function handleApi(request, env, path, user, ctx) {
   const seg = path.split('/').filter(Boolean); // e.g. ['feedback', '12', 'comments']
   const adminOnly = (fn) => (isAdmin ? fn() : err(403, 'Admins only'));
 
-  if (seg[0] === 'me') return json({ email: user.email, name: user.name || null, role, isAdmin });
+  // Emails that waited for their hour go out with any later request (at most once a minute; src/notify.js).
+  maybeFlush(env, ctx);
+  if (seg[0] === 'me' && seg.length === 1) return me(request, env, user, role);
+  if (seg[0] === 'settings' && seg.length === 1) return adminOnly(() => settingsRoute(request, env, user, role));
+  if (seg[0] === 'feedback' && seg[1] === 'page' && seg.length === 2 && m === 'GET') return pageFeedback(url, env, user);
   if (seg[0] === 'feedback' && seg.length === 1) {
     if (m === 'GET') return listFeedback(url, env, user, isAdmin);
     if (m === 'POST') return createFeedback(request, env, user, ctx);
@@ -411,9 +488,9 @@ export async function handleApi(request, env, path, user, ctx) {
     if (seg.length === 2) {
       if (m === 'GET') return getFeedback(id, env, user, isAdmin);
       if (m === 'PATCH') return updateFeedback(id, request, env, user, isAdmin, ctx);
-      if (m === 'DELETE') return deleteFeedback(id, env, user, isAdmin);
+      if (m === 'DELETE') return deleteFeedback(id, env, user, isAdmin, ctx);
     }
-    if (seg[2] === 'comments' && m === 'POST') return addComment(id, request, env, user, isAdmin);
+    if (seg[2] === 'comments' && m === 'POST') return addComment(id, request, env, user, isAdmin, ctx);
     if (seg[2] === 'vote' && m === 'POST') return vote(id, request, env, user, isAdmin);
   }
   // Browser errors from embedding pages: anyone signed in may report; admins read (src/client-errors.js).

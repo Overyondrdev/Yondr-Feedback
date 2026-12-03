@@ -551,6 +551,14 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .s-new{background:var(--mist);color:var(--g)}.s-reviewing{background:#fff2c2;color:#6b5100}.s-agreed{background:#dff5c9;color:#245a10}\
 .s-planned{background:#dce8ff;color:#1d3f8a}.s-done{background:var(--g);color:var(--ow)}.s-wont_do{background:#eee;color:#666}\
 .empty{color:var(--muted);padding:28px 4px}\
+.pg{border:1px solid var(--line);background:var(--ow);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}\
+.pg .meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-bottom:6px;flex-wrap:wrap}\
+.pg p{margin:0 0 8px;color:var(--ob);overflow-wrap:anywhere}\
+.pg .acts{display:flex;align-items:center;gap:10px;flex-wrap:wrap}\
+.plus{display:inline-flex;align-items:center;gap:6px;min-height:36px;border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:0 14px;font-weight:700;color:var(--g)}\
+.plus[aria-pressed=true]{background:var(--g);border-color:var(--g);color:var(--ow)}\
+.prefs{display:flex;align-items:flex-start;gap:8px;margin:14px 2px 0;font-size:12.5px;color:var(--muted)}\
+.prefs input{margin-top:2px;width:16px;height:16px;accent-color:var(--g)}\
 .empty h3{margin-bottom:8px}\
 .back{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--g);font-weight:600;padding:0;margin-bottom:12px}\
 .detail .msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 12px;font-size:14.5px}\
@@ -770,7 +778,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       if (!n && bd) bd.remove();
     }
   }
-  api('me').then(function (m) { state.me = m; }).catch(function () {});
+  api('me').then(function (m) { state.me = m; if (state.open) render(); }).catch(function () {});
   refreshMine();
   setInterval(function () { if (!document.hidden) refreshMine(); }, 60000);
 
@@ -1148,7 +1156,8 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     panel.appendChild(bodyEl);
     panel.appendChild(footEl);
     renderHead();
-    if (state.tab === 'new') renderNew(); else if (state.detail) renderDetail(); else renderMine();
+    if (state.tab === 'page' && !pageTabOn()) state.tab = 'mine';
+    if (state.tab === 'new') renderNew(); else if (state.detail) renderDetail(); else if (state.tab === 'page') renderPage(); else renderMine();
   }
   function renderHead() {
     if (!headEl) return;
@@ -1164,9 +1173,12 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
         hideBtn]),
     ]));
     var tabs = el('div', { class: 'tabs', role: 'tablist' });
-    [['new', 'New feedback'], ['mine', 'My feedback']].forEach(function (t) {
+    // "On this page" only when an owner turned on "Staff can see everyone's feedback on a page" (me.page_visibility).
+    var tabList = [['new', 'New feedback'], ['mine', 'My feedback']];
+    if (pageTabOn()) tabList.push(['page', 'On this page']);
+    tabList.forEach(function (t) {
       var b = el('button', { class: 'tab', role: 'tab', 'aria-selected': state.tab === t[0] ? 'true' : 'false', text: t[1],
-        onclick: function () { state.tab = t[0]; state.detail = null; render(); } });
+        onclick: function () { state.tab = t[0]; state.detail = null; if (t[0] === 'page') state.page = null; render(); } });
       if (t[0] === 'mine' && n) b.appendChild(el('span', { class: 'count', text: String(n) }));
       if (t[0] === 'mine' && unreadCount()) b.appendChild(el('span', { class: 'new', 'aria-label': 'updates' }));
       tabs.appendChild(b);
@@ -1794,6 +1806,22 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   function statusPill(s) { return el('span', { class: 'pill s-' + s, text: STATUS[s] || s }); }
   function typeName(t) { var x = TYPES.filter(function (y) { return y[0] === t; })[0]; return x ? x[1] : t; }
 
+  // "Email me about my feedback" (on by default): replies and status changes, at most one email per item an hour.
+  function emailPrefs() {
+    var me = state.me;
+    if (!me || typeof me.email_me !== 'boolean' || !me.emails_on) return null;
+    var box = el('input', { type: 'checkbox', id: 'yfb-email-me' });
+    box.checked = me.email_me;
+    box.addEventListener('change', function () {
+      box.disabled = true;
+      api('me', { method: 'PATCH', body: { email_me: box.checked } }).then(function (m) {
+        state.me = m; box.disabled = false;
+        toast(m.email_me ? 'We’ll email you about replies and status changes' : 'No more emails about your feedback');
+      }).catch(function (e) { box.checked = !box.checked; box.disabled = false; toast(e.message); });
+    });
+    return el('div', { class: 'prefs' }, [box, el('label', { for: 'yfb-email-me', text: 'Email me about my feedback (replies and status changes, at most one email per item an hour)' })]);
+  }
+
   function renderMine() {
     if (!state.items) { bodyEl.appendChild(el('div', { class: 'spinner', 'aria-label': 'Loading' })); return; }
     var here = pagePath();
@@ -1813,6 +1841,8 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
         el('p', { text: state.filter === 'page' ? 'You haven’t left feedback on this ' + (a ? 'item' : 'page') + '.' : 'Your feedback will appear here with replies from the team.' }),
         el('button', { class: 'ghost', type: 'button', text: 'Leave feedback', onclick: function () { state.tab = 'new'; render(); } }),
       ]));
+      var p0 = emailPrefs();
+      if (p0) bodyEl.appendChild(p0);
       return;
     }
     list.forEach(function (i) {
@@ -1827,6 +1857,59 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
         state.filter === 'all' ? el('div', { class: 'meta', style: 'margin:6px 0 0' }, [el('span', { text: projectName(i.project || i.site) + ' · ' + (i.asset ? (i.asset_label || i.asset) : i.path) })]) : null,
       ]);
       bodyEl.appendChild(b);
+    });
+    var p1 = emailPrefs();
+    if (p1) bodyEl.appendChild(p1);
+  }
+
+  // ------------------------------------------------------------ on this page (everyone's feedback; owner setting)
+  function pageTabOn() { return !!(state.me && state.me.page_visibility === 'staff'); }
+  function pageQuery() {
+    var a = state.asset;
+    return 'feedback/page?project=' + encodeURIComponent(PROJECT) + (a ? '&asset=' + encodeURIComponent(a.id) : '&path=' + encodeURIComponent(pagePath()));
+  }
+  function loadPage(q) {
+    state.page = { key: q, items: null };
+    api(q).then(function (d) {
+      if (!state.page || state.page.key !== q) return;
+      state.page.items = d.items || [];
+      if (state.open && state.tab === 'page') render();
+    }).catch(function (e) {
+      if (!state.page || state.page.key !== q) return;
+      state.page = { key: q, items: [], error: e.message };
+      if (state.open && state.tab === 'page') render();
+    });
+  }
+  function renderPage() {
+    var a = state.asset;
+    var q = pageQuery();
+    if (!state.page || state.page.key !== q) loadPage(q);
+    bodyEl.appendChild(el('p', { class: 'sub', text: 'What everyone has said about this ' + (a ? 'item' : 'page') + '. Already there? Add your +1 instead of sending it again.' }));
+    if (!state.page.items) { bodyEl.appendChild(el('div', { class: 'spinner', 'aria-label': 'Loading' })); return; }
+    if (state.page.error) { bodyEl.appendChild(el('p', { class: 'sub', text: state.page.error })); return; }
+    if (!state.page.items.length) {
+      bodyEl.appendChild(el('div', { class: 'empty' }, [el('h3', { text: 'Nothing here yet' }), el('p', { text: 'Nobody has left feedback on this ' + (a ? 'item' : 'page') + ' yet.' }),
+        el('button', { class: 'ghost', type: 'button', text: 'Leave feedback', onclick: function () { state.tab = 'new'; render(); } })]));
+      return;
+    }
+    state.page.items.forEach(function (i) {
+      var plus = i.mine ? null : el('button', { class: 'plus', type: 'button', 'aria-pressed': i.my_vote === 1 ? 'true' : 'false',
+        'aria-label': (i.my_vote === 1 ? 'Remove your +1' : '+1: me too') + ' (' + (i.score || 0) + ')', text: '+1 · ' + (i.score || 0),
+        onclick: function () {
+          plus.disabled = true;
+          api('feedback/' + i.id + '/vote', { method: 'POST', body: { value: i.my_vote === 1 ? 0 : 1 } }).then(function (d) {
+            i.score = d.score; i.my_vote = d.my_vote; render();
+          }).catch(function (e) { plus.disabled = false; toast(e.message); });
+        } });
+      bodyEl.appendChild(el('div', { class: 'pg' }, [
+        el('div', { class: 'meta' }, [el('span', { class: 'pill t', text: typeName(i.type) }), statusPill(i.status),
+          el('span', { text: (i.mine ? 'You' : i.author_name) + ' · ' + ago(i.created_at) })]),
+        i.title ? el('p', { style: 'font-weight:700;margin-bottom:4px', text: i.title }) : null,
+        el('p', { text: i.message }),
+        el('div', { class: 'acts' }, [plus,
+          i.mine ? el('button', { class: 'linkish', type: 'button', style: 'border:0;background:none;padding:0', text: 'Open yours', onclick: function () { openDetail(i.id); } })
+            : el('span', { class: 'sub', style: 'margin:0', text: i.score ? i.score + ' agree' : '' })]),
+      ]));
     });
   }
 
@@ -1876,8 +1959,9 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     thread.appendChild(el('span', { class: 'label', style: 'margin-top:0', text: d.comments.length ? 'Conversation' : 'No replies yet' }));
     d.comments.forEach(function (c) {
       var mine = state.me && c.author_email === state.me.email;
+      var ops = c.author_email === 'yondr-ops'; // automatic comments from Yondr Ops (auto-fix verified, reverted, rejected)
       thread.appendChild(el('div', { class: 'cmt' }, [
-        el('div', { class: 'who' }, [mine ? 'You' : c.author_email.split('@')[0], !mine ? el('span', { class: 'team', text: 'Web team' }) : null, el('span', { text: ago(c.created_at) })]),
+        el('div', { class: 'who' }, [mine ? 'You' : ops ? 'Yondr Ops' : c.author_email.split('@')[0], !mine ? el('span', { class: 'team', text: ops ? 'Automatic' : 'Web team' }) : null, el('span', { text: ago(c.created_at) })]),
         el('p', { text: c.body }),
       ]));
     });
