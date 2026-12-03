@@ -221,6 +221,40 @@
         return { screen: 'Marketing requests', topic: null };
       },
     },
+    // Christmas cards (cards.overyondrdev.com): the staff list, the card team's admin and the digital card. Private:
+    // these pages show client names and addresses, so only the route is sent.
+    cards: {
+      intro: 'Something broken, confusing or missing in the Christmas card list? Tell the team that builds it.',
+      types: [
+        ['bug', 'Something\u2019s broken', 'An error, a button that does nothing, a page that won\u2019t load', 'What happened, and what did you expect instead?'],
+        ['design', 'Hard to use', 'Confusing, too many steps, hard to find', 'What were you trying to do, and what made it hard?'],
+        ['content', 'Wording or help', 'Labels, help text, the prepared messages', 'Which words should change, and to what?'],
+        ['idea', 'Idea or improvement', 'Something the list could do better', 'What\u2019s your idea? What would it make easier?'],
+        ['question', 'Question', 'Not sure how something works', 'What\u2019s unclear?'],
+        ['praise', 'Love it', 'Something that works well', 'What do you like about this?'],
+        ['other', 'Other', 'Anything else', 'What\u2019s on your mind?'],
+      ],
+      topicLabel: 'Which part?',
+      topicNone: 'Not sure / the whole list',
+      topics: [
+        ['my-list', 'My list'],
+        ['add-client', 'Add client / address check'],
+        ['admin-list', 'Admin list & filters'],
+        ['verification', 'Verification messages'],
+        ['export', 'Export'],
+        ['settings', 'Settings'],
+        ['digital-card', 'Digital card'],
+        ['other', 'Other'],
+      ],
+      private: true,
+      route: function (path) {
+        var p = String(path || '/').replace(/\/+$/, '') || '/';
+        if (p === '/' || p === '/list') return { screen: 'My list', topic: 'my-list' };
+        if (p === '/admin') return { screen: 'Card team admin', topic: 'admin-list' };
+        if (p === '/closed-preview') return { screen: 'Send the digital card', topic: 'digital-card' };
+        return { screen: 'Christmas cards', topic: null };
+      },
+    },
   };
   function profileFor(project) { return Object.prototype.hasOwnProperty.call(PROFILES, project) ? PROFILES[project] : null; }
   /* yfb-profiles:end */

@@ -15,7 +15,7 @@ test('the server, the admin and Yondr Ops still know exactly the seven stored ty
 });
 
 test('other projects keep the default options', () => {
-  for (const p of ['v1', 'v2', 'portal', 'ads', 'cards', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
+  for (const p of ['v1', 'v2', 'portal', 'ads', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
 });
 
 test('Marketing requests: own labels, every one stored as an existing type; "Something’s broken" is a bug', () => {
@@ -61,4 +61,31 @@ test('Marketing requests: the route gives a screen name and a topic, never anyth
     assert.deepEqual(route(path), { screen, topic }, path);
     if (topic) assert.ok(topics.has(topic), topic);
   }
+});
+
+test('Christmas cards: private, own labels stored as existing types, topics named the same in the admin', () => {
+  const r = profileFor('cards');
+  assert.ok(r.private, 'the pages show client names and addresses: route only');
+  assert.deepEqual(r.types.map((t) => t[0]), STORED);
+  assert.equal(r.types.find((t) => t[0] === 'bug')[1], 'Something’s broken');
+  const ids = r.topics.map((t) => t[0]);
+  assert.deepEqual(ids, ['my-list', 'add-client', 'admin-list', 'verification', 'export', 'settings', 'digital-card', 'other']);
+  for (const [id, label] of r.topics) {
+    assert.match(id, /^[a-z0-9][a-z0-9-]{0,39}$/);
+    assert.ok(admin.includes(`${/-/.test(id) ? `'${id}'` : id}: '${label}'`), `admin label for ${id}`);
+  }
+});
+
+test('Christmas cards: the route gives a screen name and a topic', () => {
+  const route = profileFor('cards').route;
+  const cases = {
+    '/': ['My list', 'my-list'],
+    '/list': ['My list', 'my-list'],
+    '/admin': ['Card team admin', 'admin-list'],
+    '/admin/': ['Card team admin', 'admin-list'],
+    '/closed-preview': ['Send the digital card', 'digital-card'],
+    '/holiday': ['Christmas cards', null],
+    '/x?q=Client%20Name': ['Christmas cards', null],
+  };
+  for (const [path, [screen, topic]] of Object.entries(cases)) assert.deepEqual(route(path), { screen, topic }, path);
 });
