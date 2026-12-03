@@ -124,3 +124,41 @@ test('Ad library: the route gives a screen name and a topic', () => {
     if (topic) assert.ok(topics.has(topic), topic);
   }
 });
+
+test('Asset Library: own labels stored as the seven types, not private, topics named the same in the admin', () => {
+  const a = profileFor('assets');
+  assert.ok(!a.private);
+  assert.deepEqual(a.types.map((t) => t[0]), STORED);
+  const ids = a.topics.map((t) => t[0]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [id, label] of a.topics) {
+    assert.match(id, /^[a-z0-9][a-z0-9-]{0,39}$/);
+    assert.ok(admin.includes(`${id}: '${label}'`), `admin label for ${id}`);
+  }
+});
+
+test('Asset Library: the route gives a screen name and a topic', () => {
+  const route = profileFor('assets').route;
+  const topics = new Set(profileFor('assets').topics.map((t) => t[0]));
+  const cases = {
+    '/': ['Home', 'browse'],
+    '/search': ['Search', 'browse'],
+    '/c/logos': ['Category logos', 'browse'],
+    '/collections': ['Collections', 'collections'],
+    '/collections/yondr-wordmark': ['Collection yondr-wordmark', 'collections'],
+    '/a/wmdarkgreen': ['Asset wmdarkgreen', 'asset'],
+    '/downloads': ['My downloads', 'download'],
+    '/requests': ['Requests', 'requests'],
+    '/upload/': ['Upload', 'upload'],
+    '/manage': ['Review & manage', 'review'],
+    '/insights': ['Insights', 'insights'],
+    '/people': ['People & roles', 'people'],
+    '/settings': ['Settings & usage', 'settings'],
+    '/a/<script>': ['Asset Library', null],
+    '/elsewhere': ['Asset Library', null],
+  };
+  for (const [path, [screen, topic]] of Object.entries(cases)) {
+    assert.deepEqual(route(path), { screen, topic }, path);
+    if (topic) assert.ok(topics.has(topic), topic);
+  }
+});

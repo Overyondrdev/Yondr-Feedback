@@ -295,6 +295,50 @@
         return { screen: 'Ad library', topic: null };
       },
     },
+    // Asset Library (assets.overyondrdev.com): the parts of the library people can give feedback on. Not private: its
+    // pages show asset titles, collections and guidance, which the team needs to see the context.
+    assets: {
+      intro: 'Something broken, confusing or missing in the Asset Library? Tell the team that builds it.',
+      types: [
+        ['bug', 'Something\u2019s broken', 'An error, a download that fails, a button that does nothing', 'What happened, and what did you expect instead?'],
+        ['design', 'Hard to use', 'Confusing, too many steps, hard to find', 'What were you trying to do, and what made it hard?'],
+        ['content', 'Wording or help', 'Labels, guidance, messages', 'Which words should change, and to what?'],
+        ['idea', 'Idea or improvement', 'Something the library could do better', 'What\u2019s your idea? What would it make easier?'],
+        ['question', 'Question', 'Not sure how something works', 'What\u2019s unclear?'],
+        ['praise', 'Love it', 'Something that works well', 'What do you like about this?'],
+        ['other', 'Other', 'Anything else', 'What\u2019s on your mind?'],
+      ],
+      topicLabel: 'Which part of the Asset Library?',
+      topicNone: 'Not sure / other',
+      topics: [
+        ['browse', 'Home, search & browsing'],
+        ['collections', 'Collections'],
+        ['asset', 'Asset pages & guidance'],
+        ['download', 'Downloads & sizes'],
+        ['fonts', 'Typography & type tester'],
+        ['requests', 'Asset requests'],
+        ['upload', 'Upload & import'],
+        ['review', 'Review & manage'],
+        ['insights', 'Insights'],
+        ['people', 'People & roles'],
+        ['settings', 'Settings & usage'],
+      ],
+      // The screen a path shows, and the topic it suggests (asset and collection addresses are ids/slugs, never personal data).
+      route: function (path) {
+        var p = String(path || '/').replace(/\/+$/, '') || '/', m;
+        if (p === '/' || p === '/index.html') return { screen: 'Home', topic: 'browse' };
+        if (p === '/search') return { screen: 'Search', topic: 'browse' };
+        if ((m = /^\/c\/([a-z-]{2,40})$/.exec(p))) return { screen: 'Category ' + m[1], topic: 'browse' };
+        if (p === '/collections') return { screen: 'Collections', topic: 'collections' };
+        if ((m = /^\/collections\/([a-z0-9-]{1,80})$/.exec(p))) return { screen: 'Collection ' + m[1], topic: 'collections' };
+        if ((m = /^\/a\/([a-z0-9]{4,24})$/.exec(p))) return { screen: 'Asset ' + m[1], topic: 'asset' };
+        var t = { '/downloads': ['My downloads', 'download'], '/requests': ['Requests', 'requests'], '/upload': ['Upload', 'upload'],
+          '/manage': ['Review & manage', 'review'], '/insights': ['Insights', 'insights'], '/people': ['People & roles', 'people'],
+          '/settings': ['Settings & usage', 'settings'] }[p];
+        if (t) return { screen: t[0], topic: t[1] };
+        return { screen: 'Asset Library', topic: null };
+      },
+    },
   };
   function profileFor(project) { return Object.prototype.hasOwnProperty.call(PROFILES, project) ? PROFILES[project] : null; }
   /* yfb-profiles:end */
