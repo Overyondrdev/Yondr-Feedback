@@ -15,7 +15,7 @@ test('the server, the admin and Yondr Ops still know exactly the seven stored ty
 });
 
 test('other projects keep the default options', () => {
-  for (const p of ['v1', 'v2', 'portal', 'ads', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
+  for (const p of ['v1', 'v2', 'portal', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
 });
 
 test('Marketing requests: own labels, every one stored as an existing type; "Something’s broken" is a bug', () => {
@@ -88,4 +88,39 @@ test('Christmas cards: the route gives a screen name and a topic', () => {
     '/x?q=Client%20Name': ['Christmas cards', null],
   };
   for (const [path, [screen, topic]] of Object.entries(cases)) assert.deepEqual(route(path), { screen, topic }, path);
+});
+
+test('Ad library: own labels stored as the seven types, not private, topics named the same in the admin', () => {
+  const a = profileFor('ads');
+  assert.ok(!a.private);
+  assert.deepEqual(a.types.map((t) => t[0]), STORED);
+  assert.equal(a.types.find((t) => t[0] === 'bug')[1], 'Something’s broken');
+  const ids = a.topics.map((t) => t[0]);
+  assert.equal(new Set(ids).size, ids.length);
+  for (const [id, label] of a.topics) {
+    assert.match(id, /^[a-z0-9][a-z0-9-]{0,39}$/);
+    assert.ok(admin.includes(`${id}: '${label}'`), `admin label for ${id}`);
+  }
+});
+
+test('Ad library: the route gives a screen name and a topic', () => {
+  const route = profileFor('ads').route;
+  const topics = new Set(profileFor('ads').topics.map((t) => t[0]));
+  const cases = {
+    '/': ['Campaigns', 'campaigns'],
+    '/people': ['People', 'people'],
+    '/help': ['Help', null],
+    '/c/harvard-study-2026': ['Campaign harvard-study-2026 · Overview', 'campaigns'],
+    '/c/harvard-study-2026/ads': ['Campaign harvard-study-2026 · Ads', 'ads'],
+    '/c/harvard-study-2026/edit': ['Campaign harvard-study-2026 · Edit copy', 'editor'],
+    '/c/harvard-study-2026/copy': ['Campaign harvard-study-2026 · Copy & specs', 'downloads'],
+    '/c/harvard-study-2026/files/': ['Campaign harvard-study-2026 · Files', 'files'],
+    '/c/harvard-study-2026/placements': ['Campaign harvard-study-2026 · Placements', 'placements'],
+    '/c/<script>': ['Ad library', null],
+    '/elsewhere': ['Ad library', null],
+  };
+  for (const [path, [screen, topic]] of Object.entries(cases)) {
+    assert.deepEqual(route(path), { screen, topic }, path);
+    if (topic) assert.ok(topics.has(topic), topic);
+  }
 });

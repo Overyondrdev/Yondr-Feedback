@@ -82,6 +82,16 @@ card (`/holiday`). The same type labels as Marketing requests (*Something's brok
 the whole list* (no topic). It is private: these pages show client names and addresses, so only the route is sent and
 the page title is the screen ("My list", "Card team admin").
 
+#### Ad library (`data-project="ads"`)
+
+The same type labels as Marketing requests (Something's broken = `bug`, Hard to use = `design`, Wording or help =
+`content`, Idea or improvement = `idea`, Question, Love it, Other). **Which part of the ad library?** (`topic`;
+preselected from the screen): Campaigns (`campaigns`; `/`, a campaign's overview) · Ads (browsing and details) (`ads`;
+`/c/<campaign>/ads`) · Ads & copy editor (edit, upload, replace) (`editor`; `/c/<campaign>/edit`) · Review & approvals
+(`review`) · Downloads & ad copy (`downloads`; `/c/<campaign>/copy`) · Supporting files (`files`) · Placements
+(`placements`) · People & settings (`people`; `/people`) · or *Not sure / other* (no topic). Not private: the page title
+and headings are sent as for the website.
+
 ### Feedback on one asset, without JavaScript
 
 Any element with `data-yfb-open` opens the panel; `data-yfb-asset` (+ `data-yfb-asset-label`, `data-yfb-type`) makes

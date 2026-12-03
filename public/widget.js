@@ -255,6 +255,46 @@
         return { screen: 'Christmas cards', topic: null };
       },
     },
+    // Ad library (ads.overyondrdev.com): the parts of the ad library people can give feedback on. Not private: its
+    // pages show ad copy and campaign names, which the team needs to see the context.
+    ads: {
+      intro: 'Something broken, confusing or missing in the ad library? Tell the team that builds it.',
+      types: [
+        ['bug', 'Something\u2019s broken', 'An error, a button that does nothing, an ad that won\u2019t load or save', 'What happened, and what did you expect instead?'],
+        ['design', 'Hard to use', 'Confusing, too many steps, hard to find', 'What were you trying to do, and what made it hard?'],
+        ['content', 'Wording or help', 'Labels, help articles, messages', 'Which words should change, and to what?'],
+        ['idea', 'Idea or improvement', 'Something the ad library could do better', 'What\u2019s your idea? What would it make easier?'],
+        ['question', 'Question', 'Not sure how something works', 'What\u2019s unclear?'],
+        ['praise', 'Love it', 'Something that works well', 'What do you like about this?'],
+        ['other', 'Other', 'Anything else', 'What\u2019s on your mind?'],
+      ],
+      topicLabel: 'Which part of the ad library?',
+      topicNone: 'Not sure / other',
+      topics: [
+        ['campaigns', 'Campaigns'],
+        ['ads', 'Ads (browsing and details)'],
+        ['editor', 'Ads & copy editor (edit, upload, replace)'],
+        ['review', 'Review & approvals'],
+        ['downloads', 'Downloads & ad copy'],
+        ['files', 'Supporting files'],
+        ['placements', 'Placements'],
+        ['people', 'People & settings'],
+      ],
+      // The screen a path shows, and the topic it suggests (campaign addresses are slugs, never personal data).
+      route: function (path) {
+        var p = String(path || '/').replace(/\/+$/, '') || '/', m;
+        if (p === '/' || p === '/index.html') return { screen: 'Campaigns', topic: 'campaigns' };
+        if (p === '/people') return { screen: 'People', topic: 'people' };
+        if (p === '/help' || p === '/help.html') return { screen: 'Help', topic: null };
+        if ((m = /^\/c\/([a-z0-9-]{2,160})(?:\/(overview|ads|placements|copy|files|edit))?$/.exec(p))) {
+          var tab = m[2] || 'overview';
+          var t = { overview: ['Overview', 'campaigns'], ads: ['Ads', 'ads'], copy: ['Copy & specs', 'downloads'], files: ['Files', 'files'],
+            placements: ['Placements', 'placements'], edit: ['Edit copy', 'editor'] }[tab];
+          return { screen: 'Campaign ' + m[1] + ' \u00b7 ' + t[0], topic: t[1] };
+        }
+        return { screen: 'Ad library', topic: null };
+      },
+    },
   };
   function profileFor(project) { return Object.prototype.hasOwnProperty.call(PROFILES, project) ? PROFILES[project] : null; }
   /* yfb-profiles:end */

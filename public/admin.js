@@ -17,6 +17,7 @@
   var PROJECT_TYPES = {
     requests: { bug: 'Something\u2019s broken', design: 'Hard to use', content: 'Wording or help', idea: 'Idea or improvement' },
     cards: { bug: 'Something\u2019s broken', design: 'Hard to use', content: 'Wording or help', idea: 'Idea or improvement' },
+    ads: { bug: 'Something\u2019s broken', design: 'Hard to use', content: 'Wording or help', idea: 'Idea or improvement' },
   };
   var TOPICS = {
     requests: { lists: 'Home, my requests & search', 'new-request': 'New request form', 'request-types': 'Request types & questions',
@@ -24,6 +25,8 @@
       notifications: 'Notifications & email', queue: 'Work queue', reports: 'Reports & export', admin: 'People & routing', settings: 'Settings' },
     cards: { 'my-list': 'My list', 'add-client': 'Add client / address check', 'admin-list': 'Admin list & filters', verification: 'Verification messages',
       export: 'Export', settings: 'Settings', 'digital-card': 'Digital card', other: 'Other' },
+    ads: { campaigns: 'Campaigns', ads: 'Ads (browsing and details)', editor: 'Ads & copy editor (edit, upload, replace)', review: 'Review & approvals',
+      downloads: 'Downloads & ad copy', files: 'Supporting files', placements: 'Placements', people: 'People & settings' },
   };
   function typeLabel(i) { var t = PROJECT_TYPES[projectOf(i)]; return (t && t[i.type]) || TYPES[i.type] || i.type; }
   function typePill(i) { return h('span', { class: 'pill t', title: 'Type: ' + (TYPES[i.type] || i.type), text: typeLabel(i) }); }
