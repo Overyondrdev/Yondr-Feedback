@@ -70,6 +70,18 @@ Questions & comments (`conversation`) · Files & deliverable review (`files`) ·
 (`admin`; `/admin…`) · Settings (`settings`; `/settings`) · or *Not sure / the whole portal* (no topic). It is private:
 the page title sent is the screen ("Request MR-311", "Approvals"), never a request's title or contents.
 
+#### Christmas cards (`data-project="cards"`)
+
+On the staff pages of cards.overyondrdev.com (`/`, `/list`, `/admin`, `/closed-preview`), never on the public digital
+card (`/holiday`). The same type labels as Marketing requests (*Something's broken* = `bug`, *Hard to use* =
+`design`, *Wording or help* = `content`, *Idea or improvement* = `idea`, then Question, Love it, Other).
+
+**Which part?** (`topic`; preselected from the screen): My list (`my-list`; `/`, `/list`) · Add client / address check
+(`add-client`) · Admin list & filters (`admin-list`; `/admin`) · Verification messages (`verification`) · Export
+(`export`) · Settings (`settings`) · Digital card (`digital-card`; `/closed-preview`) · Other (`other`) · or *Not sure /
+the whole list* (no topic). It is private: these pages show client names and addresses, so only the route is sent and
+the page title is the screen ("My list", "Card team admin").
+
 ### Feedback on one asset, without JavaScript
 
 Any element with `data-yfb-open` opens the panel; `data-yfb-asset` (+ `data-yfb-asset-label`, `data-yfb-type`) makes
