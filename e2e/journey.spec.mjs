@@ -74,6 +74,8 @@ test('the author sees the update under My feedback and gets one email (Outbox)',
   await item.click();
   await expect(panel.getByText('Thanks, we can reproduce it.')).toBeVisible();
 
+  // Sent in the background after the admin's change: wait for it.
+  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.staff).length).toBeGreaterThan(0);
   const mails = (await outbox()).filter((m) => m.to_email === P.staff);
   // One email per item per hour: the status change (and the reply, if it was already there) in one email.
   expect(mails.length).toBe(1);

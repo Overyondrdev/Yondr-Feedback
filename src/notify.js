@@ -140,7 +140,8 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
   for (const list of groups.values()) {
     if (out.sent >= maxEmails) { out.waiting += list.length; continue; }
     const { feedback_id: fid, recipient } = list[0];
-    const last = await db.prepare("SELECT MAX(sent_at) AS at FROM author_notices WHERE feedback_id = ? AND recipient = ? AND outcome = 'sent'").bind(fid, recipient).first();
+    // 'sending' counts too: another flush may be sending this item's email right now.
+    const last = await db.prepare("SELECT MAX(sent_at) AS at FROM author_notices WHERE feedback_id = ? AND recipient = ? AND outcome IN ('sent', 'sending')").bind(fid, recipient).first();
     if (last && last.at && nowMs - Date.parse(last.at) < WINDOW_MS) { out.waiting += list.length; continue; }
     const ids = list.map((n) => n.id);
     const marks = ids.map(() => '?').join(',');
