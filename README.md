@@ -368,7 +368,7 @@ Owner, Ben Admin, Cy Staff, Dee New), a red **STAGING** ribbon on the admin and 
   staging shares a host, database, KV namespace or a secret that sends email or reports to Ops.
 - **Staging tools** (`/__staging/`): try it as a test person (owners from the staging secret `STAGING_OWNER_EMAILS`),
   **the test page** with the widget (`/__staging/test-page`, `?project=requests` for that project's types and
-  "Which part?"), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected through the real code,
+  "Which part?", `?toolbar=website` for the website toolbar and tour), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected through the real code,
   `POST /__staging/ops-event`), start again with sample feedback, CI keys. Every `/__staging/` path is a 404 in production.
 
 | Command | What |
@@ -382,7 +382,14 @@ pinned by SHA, traces off, skipped until the secret exists): the journey (Cy sen
 type and a part and no screenshot → Ben triages it in the admin: filters, status, owner, reply → Cy sees it under My
 feedback and gets one email in the Outbox → a simulated verified auto-fix makes it Done with the automatic comment →
 Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it → Cy turns emails off) and permissions
-(signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session).
+(signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session)
+and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, the shared helper from overyondr-website-v1
+`scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
+screenshot of each state): every admin view, an item with a screenshot and page/section/asset context, the enlarged
+screenshot, "Admins only"; and the widget inside its Shadow DOM (`root: '#yondr-feedback'`) on the test page: the tab,
+the open panel with a screenshot, My feedback, and with `?toolbar=website` the website toolbar and the tour. It fails on
+horizontal scroll, text on a screenshot or preview in the same card, clipped headings/labels/buttons, and the tab
+covering anything to read or press (handbook 13: previews and text never overlap; leave room for the feedback tab).
 
 **The one owner step**: open https://staging-feedback.overyondrdev.com/__staging/ signed in with your own account →
 **Create a CI key** → add it as the repository secret `STAGING_TEST_SESSION_KEY` (the page links to the form).

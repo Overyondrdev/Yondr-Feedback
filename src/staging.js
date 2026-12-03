@@ -198,11 +198,11 @@ export const RIBBON =
 // The test page can carry another project's widget options (e.g. ?project=requests for its types and "Which part?").
 export const TEST_PAGE_PROJECTS = [TEST_PROJECT, 'requests', 'ads', 'cards', 'v1'];
 
-function page(title, body, { status = 200, widget = false } = {}) {
+function page(title, body, { status = 200, widget = false, toolbar = false } = {}) {
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex, nofollow"><title>[STAGING] ${esc(title)} · Feedback</title><style>${STYLE}</style></head><body>${RIBBON}
 <main><p class="muted"><a href="/admin">Feedback admin (staging)</a> · <a href="${TEST_PATH}">Test page</a> · <a href="/__staging/outbox">Outbox</a> · <a href="/__staging/">Staging tools</a></p>${body}</main>
-${widget ? `<script src="/widget.js" data-project="${esc(widget)}" defer></script>` : ''}</body></html>`,
+${widget ? `<script src="/widget.js" data-project="${esc(widget)}"${toolbar ? ' data-toolbar="website"' : ''} defer></script>` : ''}</body></html>`,
   { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' } });
 }
 
@@ -282,13 +282,15 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
 
   if (path === TEST_PATH && method === 'GET') {
     const project = TEST_PAGE_PROJECTS.includes(url.searchParams.get('project')) ? url.searchParams.get('project') : TEST_PROJECT;
+    // ?toolbar=website: the website preview toolbar and tour (data-toolbar="website"), as on v1/v2.overyondrdev.com.
+    const toolbar = url.searchParams.get('toolbar') === 'website';
     return page('Test page', `<h1>Staging test page</h1>
 <p>A page with the feedback widget on it (project <strong>${esc(project)}</strong>; try <a href="?project=requests">requests</a> for its own types and
-“Which part?”). Use <strong>Give feedback</strong> on the side of the page.
+“Which part?”, or <a href="?toolbar=website">the website toolbar and tour</a>). Use <strong>Give feedback</strong> on the side of the page.
 Feedback sent here stays on staging.</p>
 <section id="first"><h2>First section</h2><p>Some text to give feedback about.</p></section>
 <section id="second"><h2>Secton two</h2><p>A heading with a typo, for testing.</p></section>
-<section id="third"><h2>Third section</h2><p>More text.</p></section>`, { widget: project });
+<section id="third"><h2>Third section</h2><p>More text.</p></section>`, { widget: project, toolbar });
   }
   if (path === '/__staging/outbox' && method === 'GET') {
     const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
