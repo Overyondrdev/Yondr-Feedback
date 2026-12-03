@@ -92,6 +92,17 @@ preselected from the screen): Campaigns (`campaigns`; `/`, a campaign's overview
 (`placements`) · People & settings (`people`; `/people`) · or *Not sure / other* (no topic). Not private: the page title
 and headings are sent as for the website.
 
+#### Asset Library (`data-project="assets"`)
+
+The same type labels as Marketing requests (Something's broken = `bug`, Hard to use = `design`, Wording or help =
+`content`, Idea or improvement = `idea`, Question, Love it, Other). **Which part of the Asset Library?** (`topic`;
+preselected from the screen): Home, search & browsing (`browse`; `/`, `/search`, `/c/<category>`) · Collections
+(`collections`; `/collections…`) · Asset pages & guidance (`asset`; `/a/<id>`) · Downloads & sizes (`download`;
+`/downloads`) · Typography & type tester (`fonts`) · Asset requests, "Can't find it?" (`requests`; `/requests`) · Upload &
+import (`upload`; `/upload`) · Review & manage (`review`; `/manage`) · Insights (`insights`) · People & roles
+(`people`) · Settings & usage (`settings`) · or *Not sure / other* (no topic). Not private: the page title and headings
+are sent as for the website.
+
 ### Feedback on one asset, without JavaScript
 
 Any element with `data-yfb-open` opens the panel; `data-yfb-asset` (+ `data-yfb-asset-label`, `data-yfb-type`) makes
