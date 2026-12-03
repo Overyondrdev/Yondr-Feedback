@@ -300,13 +300,13 @@
     assets: {
       intro: 'Something broken, confusing or missing in the Asset Library? Tell the team that builds it.',
       types: [
-        ['bug', 'Something’s broken', 'An error, a download that fails, a button that does nothing', 'What happened, and what did you expect instead?'],
+        ['bug', 'Something\u2019s broken', 'An error, a download that fails, a button that does nothing', 'What happened, and what did you expect instead?'],
         ['design', 'Hard to use', 'Confusing, too many steps, hard to find', 'What were you trying to do, and what made it hard?'],
         ['content', 'Wording or help', 'Labels, guidance, messages', 'Which words should change, and to what?'],
-        ['idea', 'Idea or improvement', 'Something the library could do better', 'What’s your idea? What would it make easier?'],
-        ['question', 'Question', 'Not sure how something works', 'What’s unclear?'],
+        ['idea', 'Idea or improvement', 'Something the library could do better', 'What\u2019s your idea? What would it make easier?'],
+        ['question', 'Question', 'Not sure how something works', 'What\u2019s unclear?'],
         ['praise', 'Love it', 'Something that works well', 'What do you like about this?'],
-        ['other', 'Other', 'Anything else', 'What’s on your mind?'],
+        ['other', 'Other', 'Anything else', 'What\u2019s on your mind?'],
       ],
       topicLabel: 'Which part of the Asset Library?',
       topicNone: 'Not sure / other',
