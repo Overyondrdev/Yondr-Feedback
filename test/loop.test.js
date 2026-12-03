@@ -258,3 +258,15 @@ test('"On this page": off by default; when on, others’ items with names (no em
   assert.deepEqual(down.data, { score: 0, my_vote: 0 }, '−1 is not offered: it takes the +1 back');
   assert.equal((await call(`feedback/${data.id}`)).status, 404, 'details, screenshots and comments stay private');
 });
+
+test('an email being sent right now counts for the hour: a second flush waits', async () => {
+  await setup();
+  const { data } = await newItem();
+  const now = new Date().toISOString();
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at, sent_at, outcome) VALUES (?, ?, 'status', '{\"from\":\"new\",\"to\":\"reviewing\"}', ?, ?, 'sending')").run(data.id, STAFF, now, now);
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, 'comment', '{\"body\":\"hi\"}', ?)").run(data.id, STAFF, now);
+  const r = await flushNotices(env);
+  assert.equal(r.sent, 0);
+  assert.equal(r.waiting, 1);
+  assert.equal(mails.length, 0);
+});
