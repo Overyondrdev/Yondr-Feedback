@@ -9,7 +9,7 @@
   var STATUS_COLORS = { new: '#c9d3b3', reviewing: '#f3c84b', agreed: '#8fcb63', planned: '#7aa2f0', done: '#1c300b', wont_do: '#bdbdbd' };
   var PRIORITY = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Critical' };
   // Known projects get a friendly name; any other project id is shown as is.
-  var PROJECTS = { v1: 'V1', v2: 'V2', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards' };
+  var PROJECTS = { v1: 'V1', v2: 'V2', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards', assets: 'Asset Library' };
   function projectName(p) { return PROJECTS[p] || p; }
   function projectOf(i) { return i.project || i.site; }
   // A tool's own names for the types and its topics ("Which part?"), as the widget shows them (PROFILES in
@@ -36,6 +36,19 @@
   function typePill(i) { return h('span', { class: 'pill t', title: 'Type: ' + (TYPES[i.type] || i.type), text: typeLabel(i) }); }
   function topicPill(i) { return i.topic ? h('span', { class: 'pill asset', title: 'Part of the tool', text: (TOPICS[projectOf(i)] || {})[i.topic] || i.topic }) : null; }
   function projectLabels(keys) { var o = {}; keys.forEach(function (k) { o[k] = projectName(k); }); return o; }
+  /* yfb-asset:start (pure; tested by test/admin-asset-link.test.js) */
+  // A link that opens the item's asset in its own tool, for tools whose assets have their own address. Built on the
+  // origin of the page the feedback came from (live or staging), never a host the feedback names itself.
+  var ASSET_LINKS = { assets: { host: /^(staging-)?assets\.overyondrdev\.com$/, path: function (id) { return '/a/' + encodeURIComponent(id); } } };
+  function assetLinkOf(i) {
+    var rule = i && i.asset && ASSET_LINKS[i.project || i.site];
+    if (!rule) return null;
+    var u;
+    try { u = new URL(i.url); } catch (e) { return null; }
+    if (u.protocol !== 'https:' || !rule.host.test(u.hostname)) return null;
+    return u.origin + rule.path(String(i.asset));
+  }
+  /* yfb-asset:end */
   /* yfb-spot:start (pure; tested by test/admin-spot.test.js) */
   // Where the person was: the page, the section in view when they opened the feedback panel (`section`, from
   // 2026-12) and a link that opens the page there. The widget on that page reads #yfb-at=<JSON>, scrolls to the
@@ -763,6 +776,7 @@
     function row(k, v) { if (v) { ctx.appendChild(h('dt', { text: k })); ctx.appendChild(h('dd', {}, [v])); } }
     row('Project', h('span', {}, [projectName(projectOf(i)), ' ', h('button', { class: 'linkbtn', type: 'button', text: 'All feedback here', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: '', q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
     if (i.asset) row('Asset', h('span', {}, [h('b', { text: i.asset_label || i.asset }), i.asset_label ? h('code', { style: 'margin-left:6px', text: i.asset }) : null, ' ',
+      assetLinkOf(i) ? h('a', { href: assetLinkOf(i), target: '_blank', rel: 'noopener', text: 'Open the asset' }) : null, assetLinkOf(i) ? ' · ' : null,
       h('button', { class: 'linkbtn', type: 'button', text: 'All feedback on it', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: i.asset, q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
     if (/^https?:\/\//.test(i.url || '')) row('Page', h('a', { href: i.url, target: '_blank', rel: 'noopener', text: i.path || i.url }));
     row('Page title', i.page_title);
