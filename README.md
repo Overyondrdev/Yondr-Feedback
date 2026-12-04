@@ -444,6 +444,13 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 Every item (list and detail) has `section`: the section object above, or `null` for older items. `export.csv` has a
 `section` column (its heading).
 
+**Brief hiccups** (`src/resilience.js`): D1 or KV sometimes fails for a moment. The schema check is retried three times
+and, on ordinary requests, a failing check is logged and the request carries on (the tables exist). `GET` requests
+are retried briefly on the server, and the widget and admin retry a `GET` twice on a network error or 5xx. Changes
+(POST/PATCH/DELETE) are never retried, so nothing is saved twice. Non-essential steps never fail a change: the activity
+log, a screenshot that can't be stored (the feedback is saved without it), screenshot clean-up after a withdrawal (in
+the background), Ops reports and author emails. An unexpected error is a JSON message or a page with *Try again*.
+
 ## Security
 
 - **Sign-in**: every request except `/widget.js`, `/brand/*`, `/robots.txt` and CORS preflights needs a valid

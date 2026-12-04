@@ -372,19 +372,32 @@
 
   // Cross-origin: the sign-in cookie goes with every request (credentials: 'include'). Changes also carry
   // X-Yondr-Feedback: 1, which the API requires (CSRF protection).
+  // Reads (GET) are retried twice on a network error or a 5xx, so a brief hiccup doesn't show an error; changes are
+  // sent once (a retry could save the same feedback twice).
   function api(path, opts) {
     opts = opts || {};
     var method = opts.method || 'GET';
     var headers = {};
     if (opts.body) headers['content-type'] = 'application/json';
     if (method !== 'GET') headers['x-yondr-feedback'] = '1';
-    return fetch(API + path, {
-      method: method,
-      credentials: 'include',
-      mode: 'cors',
-      headers: headers,
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    }).then(function (r) {
+    var tries = method === 'GET' ? 3 : 1;
+    function attempt(i) {
+      return fetch(API + path, {
+        method: method,
+        credentials: 'include',
+        mode: 'cors',
+        headers: headers,
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      }).then(function (r) {
+        if (r.status >= 500 && i < tries) return later(i);
+        return r;
+      }, function (e) {
+        if (i < tries) return later(i);
+        throw new Error('Can\'t reach the feedback tool. Check your connection and try again.');
+      });
+    }
+    function later(i) { return new Promise(function (res) { setTimeout(res, 400 * i); }).then(function () { return attempt(i + 1); }); }
+    return attempt(1).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
         if (r.status === 401) throw new Error('Your Yondr sign-in has expired. Reload the page to sign in again.');
         if (!r.ok) throw new Error(d.error || ('Request failed (' + r.status + ')'));

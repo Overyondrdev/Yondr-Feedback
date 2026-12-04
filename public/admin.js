@@ -93,14 +93,28 @@
   };
 
   // ------------------------------------------------------------- helpers
+  // Reads (GET) are retried twice on a network error or a 5xx, so a brief hiccup doesn't show an error; changes are
+  // sent once (a retry could apply them twice).
   function api(path, opts) {
     opts = opts || {};
-    return fetch(API + path, {
-      method: opts.method || 'GET', credentials: 'same-origin',
-      // Every change carries X-Yondr-Feedback: 1 (the API's CSRF check).
-      headers: Object.assign(opts.body ? { 'content-type': 'application/json' } : {}, (opts.method || 'GET') !== 'GET' ? { 'x-yondr-feedback': '1' } : {}),
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
-    }).then(function (r) {
+    var method = opts.method || 'GET';
+    var tries = method === 'GET' ? 3 : 1;
+    function attempt(i) {
+      return fetch(API + path, {
+        method: method, credentials: 'same-origin',
+        // Every change carries X-Yondr-Feedback: 1 (the API's CSRF check).
+        headers: Object.assign(opts.body ? { 'content-type': 'application/json' } : {}, method !== 'GET' ? { 'x-yondr-feedback': '1' } : {}),
+        body: opts.body ? JSON.stringify(opts.body) : undefined,
+      }).then(function (r) {
+        if (r.status >= 500 && i < tries) return later(i);
+        return r;
+      }, function () {
+        if (i < tries) return later(i);
+        var e = new Error('Can\'t reach the feedback tool. Check your connection and try again.'); e.status = 0; throw e;
+      });
+    }
+    function later(i) { return new Promise(function (res) { setTimeout(res, 400 * i); }).then(function () { return attempt(i + 1); }); }
+    return attempt(1).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) { if (!r.ok) { var e = new Error(d.error || 'Request failed'); e.status = r.status; throw e; } return d; });
     });
   }

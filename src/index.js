@@ -80,53 +80,74 @@ async function api(request, env, url, user, ctx) {
   }
 }
 
+// The last line of defence: an unexpected error is a calm message with "Try again", never a bare 500 from the runtime.
+const ERROR_PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Please try again · Yondr Feedback</title><style>body{font-family:system-ui,sans-serif;background:#f6f4ef;color:#12271f;margin:0;display:grid;place-items:center;min-height:100vh;padding:16px}
+main{max-width:28rem}a{display:inline-block;margin-top:12px;padding:10px 18px;border-radius:999px;background:#12271f;color:#fff;text-decoration:none}a:focus-visible{outline:3px solid #9bb38a;outline-offset:2px}</style></head>
+<body><main><h1>Something went wrong for a moment</h1><p>Your feedback is safe. Please try again in a few seconds.</p><a href="">Try again</a></main></body></html>`;
+export function errorResponse(request) {
+  const wantsJson = new URL(request.url).pathname.startsWith('/api/') || request.method !== 'GET';
+  if (wantsJson) return jsonError(500, 'Something went wrong. Please try again.', { 'retry-after': '2' });
+  return new Response(ERROR_PAGE, { status: 500, headers: { ...COMMON, 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store',
+    'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'", 'retry-after': '2' } });
+}
+
 export default {
   async fetch(request, env, ctx) {
-    const url = new URL(request.url);
-    const path = url.pathname;
-    const isApi = path.startsWith('/api/');
-
-    if (isApi && request.method === 'OPTIONS') return preflight(request, env);
-    if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_FILE.test(path)) return serveFile(request, path);
-
-    // Yondr Ops (server to server over its service binding): the shared token, never a sign-in cookie.
-    if (OPS_ROUTES.has(`${request.method} ${path}`)) {
-      if (!(await hasOpsToken(request, env))) return jsonError(401, 'Missing or wrong X-Ops-Token.');
-      const problem = csrfProblem(request, env);
-      if (problem) return jsonError(403, problem);
-      try {
-        await ensureSchema(env.DB);
-        const r = path === '/api/ops/autofix' ? await applyOpsEvent(env, ctx, await request.json().catch(() => null)) : await opsFlush(env);
-        return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...COMMON, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
-      } catch (e) {
-        console.error('ops route failed', path, e && e.stack);
-        return jsonError(500, 'Something went wrong.');
-      }
+    try {
+      return await handle(request, env, ctx);
+    } catch (e) {
+      console.error('unhandled', request.method, new URL(request.url).pathname, e && e.stack);
+      return errorResponse(request);
     }
-
-    const user = await currentUser(request, env).catch(() => null);
-
-    // The staging twin's tools (test sign-in, reset, outbox, test page). A plain 404 in production: ./staging.js.
-    if (path === '/__staging' || path.startsWith('/__staging/')) {
-      const res = await stagingRoute(request, env, url, user ? user.email : null, { ctx, opsEvent: applyOpsEvent });
-      return withHeaders(res, COMMON);
-    }
-
-    if (!user) {
-      if (!isApi && (request.method === 'GET' || request.method === 'HEAD'))
-        return new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } });
-      return jsonError(401, 'Please sign in with your Yondr Google account.', isApi ? corsHeaders(request, env) : {});
-    }
-
-    if (isApi) return api(request, env, url, user, ctx);
-    if (request.method !== 'GET' && request.method !== 'HEAD') return jsonError(405, 'Method not allowed');
-    if (path === '/' || path === '/admin/' || path === '/index.html') return Response.redirect(new URL('/admin', url).toString(), 302);
-    if (path === '/admin') {
-      const res = serveFile(request, '/admin.html');
-      // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
-      return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
-    }
-    if (path === '/admin.js' || path === '/admin.css') return serveFile(request, path);
-    return notFound();
   },
 };
+
+async function handle(request, env, ctx) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const isApi = path.startsWith('/api/');
+
+  if (isApi && request.method === 'OPTIONS') return preflight(request, env);
+  if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_FILE.test(path)) return serveFile(request, path);
+
+  // Yondr Ops (server to server over its service binding): the shared token, never a sign-in cookie.
+  if (OPS_ROUTES.has(`${request.method} ${path}`)) {
+    if (!(await hasOpsToken(request, env))) return jsonError(401, 'Missing or wrong X-Ops-Token.');
+    const problem = csrfProblem(request, env);
+    if (problem) return jsonError(403, problem);
+    try {
+      await ensureSchema(env.DB);
+      const r = path === '/api/ops/autofix' ? await applyOpsEvent(env, ctx, await request.json().catch(() => null)) : await opsFlush(env);
+      return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...COMMON, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+    } catch (e) {
+      console.error('ops route failed', path, e && e.stack);
+      return jsonError(500, 'Something went wrong.');
+    }
+  }
+
+  const user = await currentUser(request, env).catch(() => null);
+
+  // The staging twin's tools (test sign-in, reset, outbox, test page). A plain 404 in production: ./staging.js.
+  if (path === '/__staging' || path.startsWith('/__staging/')) {
+    const res = await stagingRoute(request, env, url, user ? user.email : null, { ctx, opsEvent: applyOpsEvent });
+    return withHeaders(res, COMMON);
+  }
+
+  if (!user) {
+    if (!isApi && (request.method === 'GET' || request.method === 'HEAD'))
+      return new Response(null, { status: 302, headers: { location: loginUrl(request), 'cache-control': 'no-store' } });
+    return jsonError(401, 'Please sign in with your Yondr Google account.', isApi ? corsHeaders(request, env) : {});
+  }
+
+  if (isApi) return api(request, env, url, user, ctx);
+  if (request.method !== 'GET' && request.method !== 'HEAD') return jsonError(405, 'Method not allowed');
+  if (path === '/' || path === '/admin/' || path === '/index.html') return Response.redirect(new URL('/admin', url).toString(), 302);
+  if (path === '/admin') {
+    const res = serveFile(request, '/admin.html');
+    // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
+    return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
+  }
+  if (path === '/admin.js' || path === '/admin.css') return serveFile(request, path);
+  return notFound();
+}
