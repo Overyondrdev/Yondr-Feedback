@@ -167,6 +167,8 @@ jobs:
                src/client-errors.js, src/schema.js, src/ops-roles.js, src/staging.js, src/test-people.js, any *session.js,
                migrations/, scripts/, e2e/, .github/, wrangler config, package.json or lockfiles, CLAUDE.md, SECURITY.md,
                .gitignore.
+               Nor the tests of those areas (test files named after auth, access, sign-in, session, http, staging, roles,
+               ops, schema, rules, worker, render or usage) or test helpers: add a new test file instead.
             4. At most 10 files and 200 changed lines in total. No binary files, no symlinks.
             5. Verify: run `npm run check`, `npm test` and `npm run deploy:dry` (all must pass).
             6. Don't commit, push, open pull requests or comment: the workflow does that after checking your change.
