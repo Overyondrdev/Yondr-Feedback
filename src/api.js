@@ -2,7 +2,8 @@
 // (CORS + CSRF rules in ./http.js, applied by ./index.js) and by the admin dashboard on this host.
 // Storage: D1 (env.DB) for records, KV (env.SHOTS) for screenshots, Workers AI (env.AI) for summaries.
 // The caller (index.js) has already checked the Yondr sign-in and passes the user in.
-import { ensureSchema } from './schema.js';
+import { ensureSchemaSoft } from './schema.js';
+import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
 import { emailMe, emailMode, maybeFlush, queueNotice, setEmailMe } from './notify.js';
@@ -62,9 +63,20 @@ const json = (data, status = 200, headers = {}) =>
 const err = (status, message) => json({ error: message }, status);
 const clip = (s, n) => String(s ?? '').slice(0, n);
 
+// The activity log is a record, not the change itself: if writing it fails, the change still stands (no 500 that would
+// make someone send the same feedback twice). Logged for Ops.
 async function log(db, feedbackId, actor, action, detail = {}) {
-  await db.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-    .bind(feedbackId, actor, action, JSON.stringify(detail), now()).run();
+  await soft(`activity log (${action})`, () => db.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(feedbackId, actor, action, JSON.stringify(detail), now()).run());
+}
+
+/** The fresh row and its attachment ids for Yondr Ops, or null if that read fails (Ops is told nothing then). */
+async function forOps(env, id) {
+  return soft('ops lookup', async () => {
+    const item = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
+    const { results } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ? ORDER BY created_at').bind(id).all();
+    return { item, att: results };
+  }, null);
 }
 
 function row(r) {
@@ -120,18 +132,20 @@ async function createFeedback(req, env, user, ctx) {
     const parsed = dataUrlToBytes(s && s.dataUrl);
     if (!parsed || parsed.bytes.length > MAX_SHOT_BYTES) continue;
     const aid = crypto.randomUUID();
-    await env.SHOTS.put(`shot/${aid}`, parsed.bytes, { metadata: { type: parsed.type, feedback: id } });
-    await env.DB.prepare('INSERT INTO attachments (id, feedback_id, kind, content_type, width, height, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .bind(aid, id, 'screenshot', parsed.type, s.width | 0, s.height | 0, parsed.bytes.length, ts).run();
-    n++;
+    // The feedback itself is saved; a screenshot that can't be stored (after retries: same key, so idempotent) is
+    // skipped rather than failing the submission and inviting a duplicate.
+    const stored = await soft('screenshot upload', () => retryRead(() => env.SHOTS.put(`shot/${aid}`, parsed.bytes, { metadata: { type: parsed.type, feedback: id } })).then(() => true), false);
+    if (!stored) continue;
+    const linked = await soft('screenshot record', () => env.DB.prepare('INSERT INTO attachments (id, feedback_id, kind, content_type, width, height, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .bind(aid, id, 'screenshot', parsed.type, s.width | 0, s.height | 0, parsed.bytes.length, ts).run().then(() => true), false);
+    if (linked) n++;
   }
-  if (n) await env.DB.prepare('UPDATE feedback SET attachment_count = ? WHERE id = ?').bind(n, id).run();
+  if (n) await soft('attachment count', () => env.DB.prepare('UPDATE feedback SET attachment_count = ? WHERE id = ?').bind(n, id).run());
   await log(env.DB, id, user.email, 'created', { type, priority, screenshots: n, project, ...(asset ? { asset } : {}), ...(topic ? { topic } : {}) });
   // Yondr Ops: auto-fix triage (+ an alert if critical). In the background; no personal data (src/ops.js).
   if (env.OPS_INGEST_TOKEN) {
-    const created = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
-    const { results: att } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ? ORDER BY created_at').bind(id).all();
-    notifyOps(env, ctx, null, created, att);
+    const o = await forOps(env, id);
+    if (o && o.item) notifyOps(env, ctx, null, o.item, o.att);
   }
   return json({ id, project, asset }, 201);
 }
@@ -219,16 +233,14 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx) {
   await log(env.DB, id, user.email, 'updated', changes);
   // A new type or priority can change what ops does with it (e.g. reclassified as a bug, or now critical); closing or
   // reopening an item can stop or restart an auto-fix (src/ops.js opsCallsFor).
-  const next = await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first();
-  if (env.OPS_INGEST_TOKEN) {
+  const o = await forOps(env, id);
+  const next = o && o.item;
+  if (env.OPS_INGEST_TOKEN && next) {
     const calls = opsCallsFor(fb, next);
-    if (calls.triage || calls.status || calls.critical) {
-      const { results: att } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ? ORDER BY created_at').bind(id).all();
-      notifyOps(env, ctx, fb, next, att);
-    }
+    if (calls.triage || calls.status || calls.critical) notifyOps(env, ctx, fb, next, o.att);
   }
   // The author hears about a new status (src/notify.js: at most one email per item per hour; never for their own change).
-  if ('status' in changes) await queueNotice(env, ctx, next, user.email, 'status', { from: fb.status, to: next.status });
+  if ('status' in changes && next) await queueNotice(env, ctx, next, user.email, 'status', { from: fb.status, to: next.status });
   return getFeedback(id, env, user, isAdmin);
 }
 
@@ -237,9 +249,11 @@ async function deleteFeedback(id, env, user, isAdmin, ctx) {
   if (!fb) return err(404, 'Not found');
   if (!isAdmin && !(fb.author_email === user.email && fb.status === 'new')) return err(403, 'Only new items can be withdrawn.');
   const { results } = await env.DB.prepare('SELECT id FROM attachments WHERE feedback_id = ?').bind(id).all();
-  await Promise.all(results.map((a) => env.SHOTS.delete(`shot/${a.id}`)));
   await env.DB.batch(['attachments', 'comments', 'votes'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE feedback_id = ?`).bind(id))
     .concat([env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(id)]));
+  // Screenshots go after the rows (nothing points at them any more), in the background: a KV hiccup can't fail the
+  // withdrawal. Deleting a missing key is harmless, so these are safe to retry.
+  background(ctx, 'screenshot clean-up', () => Promise.all(results.map((a) => retryRead(() => env.SHOTS.delete(`shot/${a.id}`)))));
   await log(env.DB, id, user.email, 'deleted', { title: fb.title, message: clip(fb.message, 200) });
   // Ops stops a queued auto-fix for it (src/ops.js).
   if (env.OPS_INGEST_TOKEN) notifyOps(env, ctx, fb, null, results);
@@ -284,7 +298,7 @@ async function vote(id, req, env, user, isAdmin) {
 async function attachment(aid, env, user, isAdmin) {
   const a = await env.DB.prepare('SELECT * FROM attachments WHERE id = ?').bind(aid).first();
   if (!a || !(await canSee(env.DB, user, isAdmin, a.feedback_id))) return err(404, 'Not found');
-  const data = await env.SHOTS.get(`shot/${aid}`, 'arrayBuffer');
+  const data = await retryRead(() => env.SHOTS.get(`shot/${aid}`, 'arrayBuffer'));
   if (!data) return err(404, 'Not found');
   return new Response(data, { headers: { 'content-type': a.content_type, 'cache-control': 'private, max-age=31536000, immutable' } });
 }
@@ -465,16 +479,24 @@ async function exportCsv(env) {
 // ------------------------------------------------------------ router
 export async function handleApi(request, env, path, user, ctx) {
   if (!env.DB || !env.SHOTS) return err(503, 'Feedback storage is not configured.');
-  await ensureSchema(env.DB);
-  const role = await roleOf(env.DB, user.email);
-  const isAdmin = !!role;
+  await ensureSchemaSoft(env.DB);
+  const role = await retryRead(() => roleOf(env.DB, user.email));
   const url = new URL(request.url);
   const m = request.method;
   const seg = path.split('/').filter(Boolean); // e.g. ['feedback', '12', 'comments']
-  const adminOnly = (fn) => (isAdmin ? fn() : err(403, 'Admins only'));
 
   // Emails that waited for their hour go out with any later request (at most once a minute; src/notify.js).
   maybeFlush(env, ctx);
+  // Reads are retried briefly as a whole (every GET handler only reads), so a passing D1/KV hiccup isn't an error.
+  // Changes are not retried here: a retry could apply them twice.
+  if (m === 'GET' || m === 'HEAD') return retryRead(() => route(request, env, url, user, ctx, role, seg));
+  return route(request, env, url, user, ctx, role, seg);
+}
+
+async function route(request, env, url, user, ctx, role, seg) {
+  const m = request.method;
+  const isAdmin = !!role;
+  const adminOnly = (fn) => (isAdmin ? fn() : err(403, 'Admins only'));
   if (seg[0] === 'me' && seg.length === 1) return me(request, env, user, role);
   if (seg[0] === 'settings' && seg.length === 1) return adminOnly(() => settingsRoute(request, env, user, role));
   if (seg[0] === 'feedback' && seg[1] === 'page' && seg.length === 2 && m === 'GET') return pageFeedback(url, env, user);
