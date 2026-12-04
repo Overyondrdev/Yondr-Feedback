@@ -92,7 +92,7 @@ test('reset: empties data and screenshots, recreates the admins, seeds sample it
   assert.equal((await req('/__staging/reset', { method: 'POST', body: { seed: true } })).status, 403);
   const r = await req('/__staging/reset', { method: 'POST', body: { seed: true }, headers: { 'x-staging-key': CI_KEY } });
   assert.equal(r.status, 200);
-  assert.equal(r.data.items, 3);
+  assert.equal(r.data.items, 5);
   assert.equal(env.SHOTS.map.size, 0);
   assert.deepEqual(env.DB.sqlite.prepare('SELECT email, role FROM admins ORDER BY email').all().map((x) => ({ ...x })),
     [{ email: 'ada.owner@overyondr.com', role: 'owner' }, { email: 'ben.admin@overyondr.com', role: 'admin' }]);

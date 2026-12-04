@@ -10,10 +10,14 @@
 //   POST /api/ops/notify   sends author emails that were waiting for their hour (src/notify.js), from Ops' 5-minute run.
 // Changes made here are never reported back to Ops (no loop).
 import { formatUtc, queueNotice, flushNotices } from './notify.js';
+import { applyProgress, applyValidity } from './decide.js';
+import { PROGRESS_STATES } from './decisions.js';
 
 export const OPS_ACTOR = 'yondr-ops';
 export const OPS_ROUTES = new Set(['POST /api/ops/autofix', 'POST /api/ops/notify']);
-export const EVENTS = ['verified', 'reverted', 'rejected'];
+export const EVENTS = ['verified', 'reverted', 'rejected', 'progress', 'validity'];
+// An item an owner closed (Denied, Later, Rejected, Already fixed) keeps its status; a note goes to the team instead.
+const KEEP = ['wont_do', 'later', 'rejected', 'already_fixed'];
 
 /** Constant-time comparison of X-Ops-Token with OPS_INGEST_TOKEN (at least 32 characters). */
 export async function hasOpsToken(request, env) {
@@ -34,13 +38,15 @@ export async function hasOpsToken(request, env) {
  */
 export function opsEffect(item, event, { liveSince, autofixId } = {}) {
   const ref = `Yondr Ops auto-fix #${autofixId}`;
-  if (item.status === 'wont_do') {
+  if (KEEP.includes(item.status)) {
     const what = event === 'verified' ? `went live${liveSince ? ` on ${formatUtc(liveSince)}` : ''}` : event === 'reverted' ? 'was undone' : 'was rejected by an owner';
-    return { status: null, internal: true, comment: `An automatic fix for this item ${what} (${ref}), but the item is marked Won’t do, so its status was left as it is.` };
+    return { status: null, internal: true, comment: `An automatic fix for this item ${what} (${ref}), but the item is marked ${{ wont_do: 'Denied', later: 'Later', rejected: 'Rejected', already_fixed: 'Already fixed' }[item.status]}, so its status was left as it is.` };
   }
   if (event === 'verified') {
     return { status: item.status === 'done' ? null : 'done', internal: false,
-      comment: `Fixed automatically — live since ${liveSince ? formatUtc(liveSince) : 'today'}. If it still isn’t right, reply here.` };
+      comment: item.implement_state && item.type !== 'bug'
+        ? `Done: built automatically and live since ${liveSince ? formatUtc(liveSince) : 'today'}. Thanks for the idea! If it isn’t quite right, reply here.`
+        : `Fixed automatically — live since ${liveSince ? formatUtc(liveSince) : 'today'}. If it still isn’t right, reply here.` };
   }
   const why = event === 'reverted' ? 'The automatic fix for this was undone' : 'The automatic fix for this wasn’t accepted';
   return { status: item.status === 'reviewing' ? null : 'reviewing', internal: false, comment: `${why}, so it is back with the team to look at.` };
@@ -50,8 +56,20 @@ export function opsEffect(item, event, { liveSince, autofixId } = {}) {
 export function validOpsEvent(b) {
   if (!b || typeof b !== 'object') return { error: 'Send a JSON object.' };
   if (!Number.isInteger(b.feedback_id) || b.feedback_id < 1) return { error: 'feedback_id must be a positive integer.' };
-  if (!Number.isInteger(b.autofix_id) || b.autofix_id < 1) return { error: 'autofix_id must be a positive integer.' };
   if (!EVENTS.includes(b.event)) return { error: `event must be one of: ${EVENTS.join(', ')}.` };
+  // "validity": a daily "Still valid?" result ({ validity: { result, summary, evidence, checked_at } }); no fix involved.
+  if (b.event === 'validity') {
+    if (!b.validity || typeof b.validity !== 'object') return { error: 'validity must be an object.' };
+    return { event: { feedback_id: b.feedback_id, event: 'validity', validity: b.validity } };
+  }
+  if (!Number.isInteger(b.autofix_id) || b.autofix_id < 1) return { error: 'autofix_id must be a positive integer.' };
+  // "progress": where an Implement (or a triaged fix) stands.
+  if (b.event === 'progress') {
+    if (!PROGRESS_STATES.includes(b.state)) return { error: `state must be one of: ${PROGRESS_STATES.join(', ')}.` };
+    const gh = (u) => (typeof u === 'string' && /^https:\/\/(github\.com\/Overyondrdev\/|ops\.overyondrdev\.com\/)/.test(u) ? u.slice(0, 300) : null);
+    return { event: { feedback_id: b.feedback_id, autofix_id: b.autofix_id, event: 'progress', state: b.state, kind: b.kind === 'implement' ? 'implement' : 'triage',
+      issue_url: gh(b.issue_url), pr_url: gh(b.pr_url), message: typeof b.message === 'string' ? b.message.slice(0, 400) : null } };
+  }
   const live = b.live_since == null ? null : String(b.live_since);
   if (live && Number.isNaN(Date.parse(live))) return { error: 'live_since must be a date.' };
   return { event: { feedback_id: b.feedback_id, autofix_id: b.autofix_id, event: b.event, live_since: live } };
@@ -65,12 +83,22 @@ export async function applyOpsEvent(env, ctx, body) {
   const db = env.DB;
   const item = await db.prepare('SELECT * FROM feedback WHERE id = ?').bind(e.feedback_id).first();
   if (!item) return { status: 404, body: { error: 'No such feedback item.' } };
+  if (e.event === 'progress') return applyProgress(env, ctx, item, e);
+  if (e.event === 'validity') {
+    const r = await applyValidity(env, ctx, item, e.validity, OPS_ACTOR);
+    return r.ok ? { status: 200, body: { ok: true, ...r } } : { status: 422, body: { error: r.error } };
+  }
   const now = new Date().toISOString();
   const claim = await db.prepare('INSERT INTO ops_syncs (autofix_id, event, feedback_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT(autofix_id, event) DO NOTHING')
     .bind(e.autofix_id, e.event, e.feedback_id, now).run();
   if (!claim.meta || !claim.meta.changes) return { status: 200, body: { ok: true, duplicate: true, status: item.status } };
   const fx = opsEffect(item, e.event, { liveSince: e.live_since, autofixId: e.autofix_id });
   const stmts = [];
+  // An owner's Implement: the item shows Live / Undone / Not accepted.
+  if (item.implement_state) {
+    const st = { verified: 'live', reverted: 'reverted', rejected: 'rejected' }[e.event];
+    stmts.push(db.prepare('UPDATE feedback SET implement_state = ? WHERE id = ?').bind(st, item.id));
+  }
   if (fx.status) stmts.push(db.prepare('UPDATE feedback SET status = ?, updated_at = ? WHERE id = ?').bind(fx.status, now, item.id));
   stmts.push(
     db.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at) VALUES (?, ?, ?, ?, ?)').bind(item.id, OPS_ACTOR, fx.comment, fx.internal ? 1 : 0, now),

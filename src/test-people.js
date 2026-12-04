@@ -26,4 +26,8 @@ export const TEST_ITEMS = [
     reply: { by: 'admin', body: 'Thanks, we are looking at this (sample reply).' } },
   { by: 'staff', type: 'content', priority: 'low', status: 'done', title: 'Sample: typo in the second heading',
     message: 'Sample item (fictional). The second heading says "Secton".' },
+  { by: 'other', type: 'design', priority: 'normal', status: 'new', title: 'Sample: make the first section nicer',
+    message: 'Sample item (fictional). The first section looks a bit off, can we make it nicer?' },
+  { by: 'staff', type: 'content', priority: 'normal', status: 'new', title: 'Sample: heading typo, already fixed',
+    message: 'Sample item (fictional). The second heading said "Secton"; this one was already fixed since, for the "Still valid?" check.' },
 ];

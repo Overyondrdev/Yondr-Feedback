@@ -11,10 +11,14 @@ import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
 import { opsRoles } from './ops-roles.js';
+import { checkItem, decide, OWNER_ONLY } from './decide.js';
 
 const TYPES = ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other'];
 const PRIORITIES = ['low', 'normal', 'high', 'critical'];
-const STATUSES = ['new', 'reviewing', 'agreed', 'planned', 'done', 'wont_do'];
+// wont_do = Denied. later, implementing, rejected: owner decisions (src/decisions.js); already_fixed: the "Still valid?" check.
+const STATUSES = ['new', 'reviewing', 'agreed', 'planned', 'done', 'wont_do', 'later', 'implementing', 'rejected', 'already_fixed'];
+// Not in review any more (summaries, "most agreed").
+const CLOSED_SQL = "('done', 'wont_do', 'later', 'rejected', 'already_fixed')";
 const MAX_SHOTS = 6;
 const MAX_SHOT_BYTES = 8 * 1024 * 1024;
 
@@ -82,10 +86,10 @@ async function forOps(env, id) {
 
 function row(r) {
   if (!r) return r;
-  const { section_json: sectionJson, ...rest } = r;
-  let section = null;
-  try { section = sectionJson ? JSON.parse(sectionJson) : null; } catch { section = null; }
-  return { ...rest, project: r.project || r.site, tags: JSON.parse(r.tags || '[]'), context: JSON.parse(r.context || '{}'), section };
+  const { section_json: sectionJson, implement_json: implementJson, validity_json: validityJson, ...rest } = r;
+  const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
+  return { ...rest, project: r.project || r.site, tags: JSON.parse(r.tags || '[]'), context: JSON.parse(r.context || '{}'), section: parse(sectionJson),
+    implement: parse(implementJson), validity: parse(validityJson) };
 }
 
 function dataUrlToBytes(dataUrl) {
@@ -206,7 +210,7 @@ async function getFeedback(id, env, user, isAdmin) {
   });
 }
 
-async function updateFeedback(id, req, env, user, isAdmin, ctx) {
+async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false) {
   const fb = await canSee(env.DB, user, isAdmin, id);
   if (!fb) return err(404, 'Not found');
   const b = await req.json().catch(() => ({}));
@@ -219,6 +223,12 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx) {
     if (!(k in b)) continue;
     let v = b[k];
     if (k === 'status' && !STATUSES.includes(v)) continue;
+    // Owner decisions (src/decisions.js): only owners set Later / Denied / Rejected / Already fixed; Implementing only
+    // through Implement.
+    if (k === 'status' && v !== fb.status && OWNER_ONLY.includes(v)) {
+      if (v === 'implementing') return err(400, 'Use Implement to have the system build it.');
+      if (!isOwner) return err(403, 'Only an owner can deny, park, reject or close an item as already fixed.');
+    }
     if (k === 'priority' && !PRIORITIES.includes(v)) continue;
     if (k === 'type' && !TYPES.includes(v)) continue;
     if (k === 'topic') v = v ? cleanTopic(v) : null;
@@ -314,7 +324,7 @@ async function stats(env) {
     q('SELECT priority AS k, COUNT(*) AS n FROM feedback GROUP BY priority'),
     q("SELECT substr(created_at, 1, 10) AS k, COUNT(*) AS n FROM feedback WHERE created_at >= date('now', '-29 days') GROUP BY k ORDER BY k"),
     q("SELECT COALESCE(project, site) || ' ' || path AS k, COUNT(*) AS n FROM feedback GROUP BY COALESCE(project, site), path ORDER BY n DESC LIMIT 8"),
-    q("SELECT id, title, message, score, type, status FROM feedback WHERE status NOT IN ('done', 'wont_do') ORDER BY score DESC, comment_count DESC LIMIT 6"),
+    q(`SELECT id, title, message, score, type, status FROM feedback WHERE status NOT IN ${CLOSED_SQL} ORDER BY score DESC, comment_count DESC LIMIT 6`),
     q('SELECT author_email AS k, COUNT(*) AS n FROM feedback GROUP BY author_email ORDER BY n DESC'),
     q(`SELECT a.*, f.title, f.message FROM activity a LEFT JOIN feedback f ON f.id = a.feedback_id ORDER BY a.created_at DESC LIMIT 15`),
     q(`SELECT COALESCE(project, site) AS project, asset, MAX(asset_label) AS label, COUNT(*) AS n FROM feedback
@@ -391,7 +401,7 @@ async function settingsRoute(req, env, user, role) {
 async function summarize(env, user) {
   if (!env.AI) return err(503, 'Workers AI is not configured.');
   const { results } = await env.DB.prepare(
-    "SELECT id, COALESCE(project, site) AS project, asset, asset_label, path, type, priority, status, score, comment_count, title, message FROM feedback WHERE status NOT IN ('done', 'wont_do') ORDER BY score DESC, created_at DESC LIMIT 150").all();
+    `SELECT id, COALESCE(project, site) AS project, asset, asset_label, path, type, priority, status, score, comment_count, title, message FROM feedback WHERE status NOT IN ${CLOSED_SQL} ORDER BY score DESC, created_at DESC LIMIT 150`).all();
   if (!results.length) return err(400, 'There is no open feedback to summarise yet.');
   const lines = results.map((f) => `#${f.id} [${f.project} ${f.asset ? 'asset ' + clip(f.asset_label || f.asset, 80) : f.path}] ${f.type}/${f.priority}/${f.status} votes:${f.score} comments:${f.comment_count} — ${clip((f.title ? f.title + ': ' : '') + f.message, 400).replace(/\s+/g, ' ')}`);
   const projects = [...new Set(results.map((f) => f.project))];
@@ -516,11 +526,21 @@ async function route(request, env, url, user, ctx, role, seg) {
     if (!id) return err(404, 'Not found');
     if (seg.length === 2) {
       if (m === 'GET') return getFeedback(id, env, user, isAdmin);
-      if (m === 'PATCH') return updateFeedback(id, request, env, user, isAdmin, ctx);
+      if (m === 'PATCH') return updateFeedback(id, request, env, user, isAdmin, ctx, role === 'owner');
       if (m === 'DELETE') return deleteFeedback(id, env, user, isAdmin, ctx);
     }
     if (seg[2] === 'comments' && m === 'POST') return addComment(id, request, env, user, isAdmin, ctx);
     if (seg[2] === 'vote' && m === 'POST') return vote(id, request, env, user, isAdmin);
+    // Owner decisions: Implement / Deny / Later / Reject / Reopen (owners only; src/decide.js).
+    if (seg[2] === 'decision' && seg.length === 3 && m === 'POST') {
+      if (role !== 'owner') return err(403, 'Only an owner can decide what happens to feedback.');
+      return decide(id, request, env, user, ctx).then((r) => (r.error ? err(r.status, r.error) : getFeedback(id, env, user, isAdmin)));
+    }
+    // "Still valid?" on demand (admins and owners; src/decide.js).
+    if (seg[2] === 'check' && seg.length === 3 && m === 'POST') {
+      if (!isAdmin) return err(403, 'Admins only');
+      return checkItem(id, env, user, ctx).then((r) => (r.error ? err(r.status, r.error) : getFeedback(id, env, user, isAdmin)));
+    }
   }
   // Browser errors from embedding pages: anyone signed in may report; admins read (src/client-errors.js).
   if (seg[0] === 'client-errors' && seg.length === 1) {

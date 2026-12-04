@@ -164,7 +164,8 @@
     praise: 'What do you like about this?',
     other: 'What’s on your mind?',
   };
-  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do' };
+  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+    implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
   var ABOUT = [['portal', 'Both or general'], ['v1', 'V1'], ['v2', 'V2']];
   var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
 
@@ -563,6 +564,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .pill.t{background:var(--mist);color:var(--g)}\
 .s-new{background:var(--mist);color:var(--g)}.s-reviewing{background:#fff2c2;color:#6b5100}.s-agreed{background:#dff5c9;color:#245a10}\
 .s-planned{background:#dce8ff;color:#1d3f8a}.s-done{background:var(--g);color:var(--ow)}.s-wont_do{background:#eee;color:#666}\
+.s-later{background:#efe9dc;color:#5b4a1f}.s-implementing{background:#e3f0d6;color:#245a10}.s-rejected{background:#eee;color:#666}.s-already_fixed{background:#dff5c9;color:#245a10}\
 .empty{color:var(--muted);padding:28px 4px}\
 .pg{border:1px solid var(--line);background:var(--ow);border-radius:var(--r);padding:12px 14px;margin-bottom:10px}\
 .pg .meta{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);margin-bottom:6px;flex-wrap:wrap}\

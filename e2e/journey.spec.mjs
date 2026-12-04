@@ -75,8 +75,10 @@ test('the author sees the update under My feedback and gets one email (Outbox)',
   await expect(panel.getByText('Thanks, we can reproduce it.')).toBeVisible();
 
   // Sent in the background after the admin's change: wait for it.
-  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.staff).length).toBeGreaterThan(0);
-  const mails = (await outbox()).filter((m) => m.to_email === P.staff);
+  // Only this item's emails (other specs, e.g. decisions.spec.mjs, email Cy about other items).
+  const mine = (m) => m.to_email === P.staff && m.subject.includes(`#${itemId}`);
+  await expect.poll(async () => (await outbox()).filter(mine).length).toBeGreaterThan(0);
+  const mails = (await outbox()).filter(mine);
   // One email per item per hour: the status change (and the reply, if it was already there) in one email.
   expect(mails.length).toBe(1);
   expect([`Your feedback #${itemId} is now In review`, `Updates on your feedback #${itemId}`]).toContain(mails[0].subject);

@@ -63,7 +63,7 @@ export function redact(s) {
 export function opsPayload(item, attachments = [], reason = 'created') {
   return {
     feedback_id: item.id,
-    reason, // created | updated | status | deleted
+    reason, // created | updated | status | deleted | implement | validity
     project: item.project || item.site || null,
     asset: redact(clip(item.asset, 200)) || null,
     type: item.type,
@@ -100,7 +100,9 @@ export function criticalEvent(item) {
  * @param next the item after
  * @returns { triage: boolean, critical: boolean }
  */
-export const CLOSED = ['done', 'wont_do'];
+// Later, Rejected and Already fixed (owner decisions, src/decisions.js) close an item for Ops too: a fix that hasn't
+// started is cancelled.
+export const CLOSED = ['done', 'wont_do', 'later', 'rejected', 'already_fixed'];
 export function opsCallsFor(prev, next) {
   if (!prev) return { triage: true, critical: next.priority === 'critical', status: false };
   if (!next) return { triage: false, critical: false, status: true }; // deleted or withdrawn

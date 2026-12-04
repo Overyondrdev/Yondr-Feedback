@@ -5,8 +5,21 @@
   var OPS = 'https://ops.overyondrdev.com'; // Yondr Ops: auto-fix status per item
   var app = document.getElementById('app');
   var TYPES = { bug: 'Bug', design: 'Design', content: 'Copy', idea: 'Idea', question: 'Question', praise: 'Love it', other: 'Other' };
-  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do' };
-  var STATUS_COLORS = { new: '#c9d3b3', reviewing: '#f3c84b', agreed: '#8fcb63', planned: '#7aa2f0', done: '#1c300b', wont_do: '#bdbdbd' };
+  // wont_do is shown as Denied (owner decision "Deny"); later / implementing / rejected / already_fixed: owner decisions and
+  // the "Still valid?" check (src/decisions.js).
+  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', implementing: 'Implementing', done: 'Done', later: 'Later',
+    wont_do: 'Denied', rejected: 'Rejected', already_fixed: 'Already fixed' };
+  var STATUS_COLORS = { new: '#c9d3b3', reviewing: '#f3c84b', agreed: '#8fcb63', planned: '#7aa2f0', implementing: '#4f9a2b', done: '#1c300b', later: '#d9c79a',
+    wont_do: '#bdbdbd', rejected: '#9e9e9e', already_fixed: '#b7e08f' };
+  var OPEN = 'new,reviewing,agreed,planned';
+  var CLOSED = ['done', 'wont_do', 'later', 'rejected', 'already_fixed'];
+  var OWNER_STATUSES = ['wont_do', 'later', 'rejected', 'already_fixed', 'implementing'];
+  // Quick filters (owner's list: New, Later, Implementing, Done, Denied, Rejected; plus the active queue and Already fixed).
+  var QUICK = [[OPEN, 'Open'], ['new', 'New'], ['later', 'Later'], ['implementing', 'Implementing'], ['done', 'Done'], ['wont_do', 'Denied'], ['rejected', 'Rejected'],
+    ['already_fixed', 'Already fixed'], ['', 'All']];
+  var REJECT = { duplicate: 'Duplicate', spam: 'Spam', not_an_issue: 'Not an issue', cant_reproduce: 'Can’t reproduce', other: 'Other' };
+  var VALIDITY = { fixed: 'Fixed', changed: 'Changed', still_valid: 'Still valid', cant_tell: 'Can’t tell' };
+  var STEPS = [['queued', 'Queued'], ['building', 'Building'], ['awaiting_approval', 'Ready for your approval'], ['publishing', 'Publishing'], ['live', 'Live']];
   var PRIORITY = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Critical' };
   // Known projects get a friendly name; any other project id is shown as is.
   var PROJECTS = { v1: 'V1', v2: 'V2', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards', assets: 'Asset Library' };
@@ -87,8 +100,8 @@
 
   var S = {
     me: null, view: (location.hash.replace('#', '') || 'overview'), items: [], stats: null, summary: null, admins: [],
-    filters: { q: '', status: 'new,reviewing,agreed,planned', type: '', project: '', topic: '', asset: '', priority: '', assignee: '', sort: 'new' },
-    openId: null, detail: null, lastSync: null, internal: false, generating: false,
+    filters: { q: '', status: OPEN, type: '', project: '', topic: '', asset: '', priority: '', assignee: '', sort: 'new' },
+    openId: null, detail: null, lastSync: null, internal: false, generating: false, panel: null, busy: null,
     errors: null, errorFilters: { project: '', days: '7' },
   };
 
@@ -263,8 +276,12 @@
       return loadAll().then(function () {
         var m = /^item-(\d+)$/.exec(S.view);
         if (m) { S.view = 'inbox'; openItem(parseInt(m[1], 10)); }
+        // The parked-feedback reminder from Yondr Ops links to #later.
+        if (S.view === 'later') { S.view = 'inbox'; S.filters.status = 'later'; return loadItems().then(render); }
         render();
         setInterval(sync, 30000);
+        // While an item is being built, its progress refreshes every 8 seconds (Queued → Building → Ready → Live).
+        setInterval(function () { if (S.openId && S.detail && !S.busy && ['queued', 'building', 'awaiting_approval', 'publishing'].indexOf(S.detail.item.implement_state) >= 0) sync(); }, 8000);
         document.addEventListener('visibilitychange', function () { if (!document.hidden) sync(); });
       });
     }).catch(function (e) {
@@ -293,7 +310,7 @@
   var mainEl, navEl;
   function render() {
     app.innerHTML = '';
-    var openCount = S.stats ? Object.keys(S.stats.byStatus).filter(function (k) { return k !== 'done' && k !== 'wont_do'; }).reduce(function (a, k) { return a + S.stats.byStatus[k]; }, 0) : 0;
+    var openCount = S.stats ? Object.keys(S.stats.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + S.stats.byStatus[k]; }, 0) : 0;
     navEl = h('nav', { class: 'nav', 'aria-label': 'Dashboard' });
     [['overview', 'Overview'], ['inbox', 'Inbox', openCount], ['board', 'Board'], ['themes', 'Themes & summary'], ['errors', 'Errors'], ['people', 'People & access']].forEach(function (n) {
       navEl.appendChild(h('button', { type: 'button', 'aria-current': S.view === n[0] ? 'page' : null, onclick: function () { go(n[0]); } }, [
@@ -350,7 +367,7 @@
   // ------------------------------------------------------------- overview
   function overview() {
     var st = S.stats;
-    var open = Object.keys(st.byStatus).filter(function (k) { return k !== 'done' && k !== 'wont_do'; }).reduce(function (a, k) { return a + st.byStatus[k]; }, 0);
+    var open = Object.keys(st.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + st.byStatus[k]; }, 0);
     var week = st.byDay.filter(function (d) { return (Date.now() - new Date(d.k).getTime()) < 7 * 864e5; }).reduce(function (a, d) { return a + d.n; }, 0);
     var urgent = S.items.filter(function (i) { return i.priority === 'critical' || i.priority === 'high'; }).length;
     mainEl.appendChild(head('Overview', 'Everything the team has said about the Yondr website and tools, in one place.', [
@@ -451,9 +468,14 @@
   function event(a) {
     var verb = { created: 'added feedback', updated: 'updated', commented: 'replied on', noted: 'added a note to', deleted: 'deleted',
       admin_added: 'added an admin', admin_removed: 'removed an admin', setting_changed: 'changed a setting',
+      decided: { implement: 'chose Implement for', send_to_team: 'sent to the team:', deny: 'denied', later: 'parked', reject: 'rejected', reopen: 'reopened' }[(a.detail || {}).decision],
+      validity: 'checked “Still valid?” on', ops_progress: 'updated the build of',
       ops_autofix: { verified: 'marked fixed (auto-fix verified):', reverted: 'reopened (auto-fix reverted):', rejected: 'reopened (auto-fix rejected):' }[(a.detail || {}).event] }[a.action] || a.action;
     var what = a.feedback_id ? '#' + a.feedback_id : (a.detail && (a.detail.email || a.detail.key)) || '';
-    var extra = a.action === 'ops_autofix' && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to)
+    var extra = a.action === 'validity' && a.detail ? (VALIDITY[a.detail.result] || a.detail.result) + (a.detail.closed ? ' · moved to Already fixed' : '')
+      : a.action === 'ops_progress' && a.detail ? stepLabel(a.detail.state)
+      : a.action === 'decided' && a.detail && a.detail.state ? stepLabel(a.detail.state)
+      : (a.action === 'ops_autofix' || a.action === 'decided') && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to) + (a.detail.remind_on ? ' · remind on ' + a.detail.remind_on : '') + (a.detail.category ? ' · ' + (REJECT[a.detail.category] || a.detail.category) : '')
       : a.action === 'setting_changed' && a.detail ? (a.detail.from || '—') + ' → ' + a.detail.to
       : a.action === 'updated' ? Object.keys(a.detail || {}).map(function (k) { var c = a.detail[k]; return k + ' → ' + (k === 'status' ? (STATUS[c.to] || c.to) : Array.isArray(c.to) ? c.to.join(', ') : (c.to || '—')); }).join(', ') : '';
     return h('div', { class: 'ev' }, [avatar(a.actor), h('div', {}, [
@@ -474,6 +496,7 @@
       return s;
     }
     var statusSel = sel('status', 'Any status', Object.assign({ 'new,reviewing,agreed,planned': 'Open (all)' }, STATUS));
+    statusSel.value = f.status;
     var owner = personInput({ 'aria-label': 'Filter by owner', placeholder: 'Owner: anyone', title: 'Type a name to show one person’s items; clear to show everyone’s' }, f.assignee, function (v) {
       f.assignee = v || ''; loadItems().then(function () { renderMain(true); });
     });
@@ -491,6 +514,7 @@
   }
   function inbox() {
     mainEl.appendChild(head('Inbox', S.items.length + ' item' + (S.items.length === 1 ? '' : 's'), [h('a', { class: 'btn', href: API + 'export.csv', html: ICONS.download + ' Export CSV' })]));
+    mainEl.appendChild(quickFilters());
     mainEl.appendChild(filterBar());
     if (!S.items.length) { mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'Nothing matches' }), h('p', { text: 'Try clearing a filter.' })])); return; }
     var list = h('div', { class: 'items' });
@@ -510,10 +534,33 @@
           h('span', { title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count }),
           h('b', { title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score }),
         ]),
-      ]), whereLine(i)]));
+      ]), whereLine(i), rowActions(i)]));
     });
     mainEl.appendChild(list);
   }
+  // Owner's quick filters, as buttons (aria-pressed), above the detailed filters.
+  function quickFilters() {
+    return h('div', { class: 'quick', role: 'group', 'aria-label': 'Show' }, QUICK.map(function (q) {
+      return h('button', { type: 'button', class: 'chip', 'aria-pressed': S.filters.status === q[0] ? 'true' : 'false', onclick: function () {
+        S.filters.status = q[0]; loadItems().then(function () { renderMain(true); });
+      } }, [q[1], q[0] && S.stats && q[0].indexOf(',') < 0 ? h('span', { class: 'n', text: String(S.stats.byStatus[q[0]] || 0) }) : null]);
+    }));
+  }
+  // The four owner decisions on every item still waiting for one, as buttons (never in a menu).
+  function isOwner() { return S.me && S.me.role === 'owner'; }
+  function undecided(i) { return ['new', 'reviewing', 'agreed', 'planned'].indexOf(i.status) >= 0; }
+  function rowActions(i) {
+    if (!isOwner() || !undecided(i)) return i.validity && i.validity.result !== 'still_valid' ? validityPill(i.validity) : null;
+    function open(panel) { return function () { openItem(i.id, { panel: panel }); }; }
+    return h('div', { class: 'decide row-decide', role: 'group', 'aria-label': 'Decide #' + i.id }, [
+      h('button', { type: 'button', class: 'btn primary sm', text: 'Implement', onclick: function () { openItem(i.id, { panel: 'implement', implement: true }); } }),
+      h('button', { type: 'button', class: 'btn sm', text: 'Later', onclick: open('later') }),
+      h('button', { type: 'button', class: 'btn sm', text: 'Deny', onclick: open('deny') }),
+      h('button', { type: 'button', class: 'btn sm', text: 'Reject', onclick: open('reject') }),
+      i.validity && i.validity.result !== 'still_valid' ? validityPill(i.validity) : null,
+    ]);
+  }
+  function validityPill(v) { return h('span', { class: 'pill v-' + v.result, title: v.summary || '', text: 'Still valid? ' + (VALIDITY[v.result] || v.result) }); }
 
   // ------------------------------------------------------------- board
   function board() {
@@ -530,6 +577,8 @@
         var id = parseInt(e.dataTransfer.getData('text/plain'), 10);
         var item = S.items.filter(function (i) { return i.id === id; })[0];
         if (!item || item.status === s) return;
+        if (s === 'implementing') { toast('Use Implement on the item to have it built.'); return; }
+        if (OWNER_STATUSES.indexOf(s) >= 0 && !isOwner()) { toast('Only an owner can move items to ' + STATUS[s] + '.'); return; }
         item.status = s; renderMain(true);
         api('feedback/' + id, { method: 'PATCH', body: { status: s } }).then(function () { toast('#' + id + ' moved to ' + STATUS[s]); sync(); }).catch(function (er) { toast(er.message); sync(); });
       });
@@ -675,16 +724,20 @@
 
   // ------------------------------------------------------------- drawer
   var drawerEl, scrimEl, returnFocus = null;
-  function openItem(id) {
+  // opts.panel: open with that decision's form showing; opts.implement: start Implement straight away.
+  function openItem(id, opts) {
+    opts = opts || {};
     if (!S.openId) returnFocus = document.activeElement;
+    S.panel = opts.panel || null; S.busy = null;
+    var implementNow = !!opts.implement;
     S.openId = id; S.detail = null;
     history.replaceState(null, '', '#item-' + id);
     renderDrawer();
-    loadDetail(id).then(function () { renderDrawer(); renderMain(true); }).catch(function (e) { toast(e.message); closeItem(); });
+    loadDetail(id).then(function () { renderDrawer(); renderMain(true); if (implementNow) implement(S.detail.item, {}); }).catch(function (e) { toast(e.message); closeItem(); });
   }
   function closeItem() {
     var wasId = S.openId;
-    S.openId = null; S.detail = null;
+    S.openId = null; S.detail = null; S.panel = null; S.busy = null;
     if (drawerEl) drawerEl.remove(); if (scrimEl) scrimEl.remove();
     drawerEl = scrimEl = null;
     history.replaceState(null, '', '#' + S.view);
@@ -736,9 +789,10 @@
       Object.keys(opts).forEach(function (k) { s.appendChild(h('option', { value: k, text: opts[k], selected: value === k })); });
       return h('label', {}, [label, s]);
     }
+    body.appendChild(decisionArea(i));
     var ownerField = personInput({ placeholder: 'Unassigned', title: i.assignee ? name(i.assignee) : 'Type a name to assign; clear to unassign' }, i.assignee, function (v) { patch('assignee', v); });
     body.appendChild(h('div', { class: 'controls' }, [
-      select('status', 'Status', STATUS, i.status), select('priority', 'Priority', PRIORITY, i.priority),
+      select('status', 'Status', statusChoices(i.status), i.status), select('priority', 'Priority', PRIORITY, i.priority),
       select('type', 'Type', TYPES, i.type), h('label', {}, ['Owner', ownerField]),
       TOPICS[projectOf(i)] ? select('topic', 'Part', Object.assign({ '': 'Not set' }, TOPICS[projectOf(i)]), i.topic || '') : null,
     ]));
@@ -807,7 +861,7 @@
     // Auto-fix: Yondr Ops triages every item (only objective bugs can be fixed automatically). Status, timeline,
     // "Mark objective / subjective" and Revert live in Ops.
     row('Auto-fix', h('span', {}, [h('a', { href: OPS + '/#autofix/feedback/' + i.id, target: '_blank', rel: 'noopener', html: 'Auto-fix status in Ops ' + ICONS.ext }),
-      h('div', { style: 'color:var(--muted)', text: i.type === 'bug' ? 'Bugs that are objective (verifiable) can be fixed automatically; everything else goes to a person.' : 'Only bugs can be fixed automatically.' })]));
+      h('div', { style: 'color:var(--muted)', text: 'Objective bugs can be fixed automatically. Anything else is built when an owner chooses Implement (and approves the change in Ops).' })]));
     body.appendChild(ctx);
 
     // Discussion
@@ -845,6 +899,199 @@
     if (soft) body.scrollTop = scrollTop;
     refocus();
   }
+
+  // ------------------------------------------------------------- owner decisions (src/decisions.js)
+  function statusChoices(current) {
+    var o = {};
+    Object.keys(STATUS).forEach(function (k) {
+      if (k === current || (k !== 'implementing' && (OWNER_STATUSES.indexOf(k) < 0 || isOwner()))) o[k] = STATUS[k];
+    });
+    return o;
+  }
+  function stepLabel(state) {
+    var st = STEPS.filter(function (x) { return x[0] === state; })[0];
+    return st ? st[1] : { failed: 'Couldn’t be built automatically', with_team: 'With the team', cancelled: 'Cancelled', rejected: 'Not accepted in Ops', reverted: 'Undone',
+      questions: 'Waiting for your answers', forbidden: 'Needs the team', no_workflow: 'Needs the team', needs_workflow_update: 'Needs the team', no_repo: 'Needs the team',
+      switched_off: 'Builder switched off', changed: 'Page changed: your call', already_fixed: 'Already fixed' }[state] || state;
+  }
+  function decideCall(i, body, okMsg) {
+    S.busy = body.action === 'implement' ? (body.mode === 'team' ? 'Sending it to the team…' : (body.answers && body.answers.length) || body.validity_ack ? 'Thanks. Checking the brief and starting the build…' : 'Checking it’s still valid and clear enough to build…') : 'Saving…';
+    renderDrawer(true);
+    return api('feedback/' + i.id + '/decision', { method: 'POST', body: body }).then(function (nd) {
+      S.detail = nd; S.busy = null;
+      if (body.action !== 'implement') S.panel = null;
+      renderDrawer(true); sync();
+      if (okMsg) toast(okMsg);
+    }).catch(function (e) { S.busy = null; renderDrawer(true); toast(e.message); });
+  }
+  function implement(i, extra) { S.panel = 'implement'; return decideCall(i, Object.assign({ action: 'implement' }, extra || {})); }
+  function checkAgain(i) {
+    S.busy = 'Checking whether this still applies…'; renderDrawer(true);
+    api('feedback/' + i.id + '/check', { method: 'POST' }).then(function (nd) {
+      S.detail = nd; S.busy = null; renderDrawer(true); sync();
+      toast(nd.item.status === 'already_fixed' ? 'Already fixed: moved out of review' : 'Checked: ' + (VALIDITY[nd.item.validity_state] || nd.item.validity_state));
+    }).catch(function (e) { S.busy = null; renderDrawer(true); toast(e.message); });
+  }
+  function decisionArea(i) {
+    var box = h('section', { class: 'decision', 'aria-label': 'Decision' });
+    var owner = isOwner();
+    if (S.busy) {
+      box.appendChild(h('div', { class: 'busy', role: 'status' }, [h('span', { class: 'spinner small', 'aria-hidden': 'true' }), S.busy]));
+      return box;
+    }
+    var state = i.implement_state, info = i.implement || {};
+    var inSteps = STEPS.some(function (x) { return x[0] === state; });
+    var building = i.status === 'implementing';
+    if (owner && undecided(i) && !building) {
+      box.appendChild(h('div', { class: 'decide', role: 'group', 'aria-label': 'Decide' }, [
+        h('button', { type: 'button', class: 'btn primary', 'aria-pressed': S.panel === 'implement' ? 'true' : 'false', text: 'Implement', onclick: function () { implement(i); } }),
+        h('button', { type: 'button', class: 'btn', 'aria-pressed': S.panel === 'later' ? 'true' : 'false', text: 'Later', onclick: function () { S.panel = 'later'; renderDrawer(true); } }),
+        h('button', { type: 'button', class: 'btn', 'aria-pressed': S.panel === 'deny' ? 'true' : 'false', text: 'Deny', onclick: function () { S.panel = 'deny'; renderDrawer(true); } }),
+        h('button', { type: 'button', class: 'btn', 'aria-pressed': S.panel === 'reject' ? 'true' : 'false', text: 'Reject', onclick: function () { S.panel = 'reject'; renderDrawer(true); } }),
+      ]));
+    } else if (CLOSED.indexOf(i.status) >= 0 && i.status !== 'done') {
+      var what = i.status === 'later' ? 'Parked' + (i.remind_on ? ' · reminder on ' + i.remind_on : ' · no reminder')
+        : i.status === 'wont_do' ? 'Denied' + (i.decision_reason ? ': “' + clipWords(i.decision_reason, 120) + '”' : '')
+        : i.status === 'rejected' ? 'Rejected · ' + (REJECT[i.reject_category] || 'no reason given') + (i.duplicate_of ? ' of #' + i.duplicate_of : '')
+        : 'Already fixed (the “Still valid?” check)';
+      box.appendChild(h('div', { class: 'decided' }, [h('span', { text: what + (i.decided_at ? ' · ' + ago(i.decided_at) : '') }),
+        owner ? h('button', { type: 'button', class: 'btn sm', text: 'Reopen', onclick: function () { decideCall(i, { action: 'reopen' }, 'Back in review'); } }) : null]));
+    }
+    // Progress of an Implement (or of an automatic fix of an objective bug, kind "triage").
+    if ((inSteps && (building || state === 'live' || info.kind === 'triage')) || (['failed', 'with_team', 'rejected', 'reverted'].indexOf(state) >= 0 && i.status !== 'new')) box.appendChild(progress(i, state, info));
+    if (owner && S.panel === 'implement' && !building) box.appendChild(implementPanel(i, state, info));
+    if (owner && S.panel === 'later' && undecided(i)) box.appendChild(laterPanel(i));
+    if (owner && S.panel === 'deny' && undecided(i)) box.appendChild(denyPanel(i));
+    if (owner && S.panel === 'reject' && undecided(i)) box.appendChild(rejectPanel(i));
+    box.appendChild(validityCard(i));
+    return box;
+  }
+  function panel(title, kids) { return h('div', { class: 'panel' }, [h('h3', { text: title })].concat(kids)); }
+  function actions(primary, primaryText, extra) {
+    return h('div', { class: 'panel-actions' }, [h('button', { type: 'button', class: 'btn primary', text: primaryText, onclick: primary })].concat(extra || [],
+      [h('button', { type: 'button', class: 'btn', text: 'Cancel', onclick: function () { S.panel = null; renderDrawer(true); } })]));
+  }
+  function field(label, input, hint) { return h('label', { class: 'field' }, [h('span', { class: 'fl', text: label }), input, hint ? h('span', { class: 'hint', text: hint }) : null]); }
+  function denyPanel(i) {
+    var ta = h('textarea', { class: 'input', rows: 3, placeholder: 'Thanks for this. We’ve looked at it carefully and decided not to go ahead with it.' });
+    return panel('Deny: we won’t do this', [
+      h('p', { class: 'meta', text: 'It’s a fair point, but you’ve decided not to do it. The author is told kindly, by email (at most one an hour; they can turn emails off).' }),
+      field('Reason for the author (optional; they’ll see it)', ta),
+      actions(function () { decideCall(i, { action: 'deny', reason: ta.value }, 'Denied. The author will hear kindly.'); }, 'Deny'),
+    ]);
+  }
+  function laterPanel(i) {
+    var today = new Date().toISOString().slice(0, 10);
+    var date = h('input', { class: 'input', type: 'date', min: today });
+    var plus = function (days) { return new Date(Date.now() + days * 864e5).toISOString().slice(0, 10); };
+    var chips = h('div', { class: 'quick' }, [['In a week', 7], ['In a month', 30], ['In 3 months', 91]].map(function (c) {
+      return h('button', { type: 'button', class: 'chip', text: c[0], onclick: function () { date.value = plus(c[1]); } });
+    }).concat([h('button', { type: 'button', class: 'chip', text: 'No reminder', onclick: function () { date.value = ''; } })]));
+    var note = h('input', { class: 'input', type: 'text', placeholder: 'e.g. after launch' });
+    return panel('Later: park it', [
+      h('p', { class: 'meta', text: 'Parked items leave the active queue. Nobody is emailed. Yondr Ops reminds the owners on the date you pick.' }),
+      field('Remind me on (optional)', date), chips, field('Note for the team (optional)', note),
+      actions(function () { decideCall(i, { action: 'later', remind_on: date.value || null, note: note.value }, date.value ? 'Parked until ' + date.value : 'Parked'); }, 'Park it'),
+    ]);
+  }
+  function rejectPanel(i) {
+    var chosen = null, dup = h('input', { class: 'input', type: 'number', min: 1, inputmode: 'numeric', placeholder: 'Item number' });
+    var dupWrap = field('Duplicate of #', dup);
+    dupWrap.hidden = true;
+    var radios = h('div', { class: 'choices', role: 'radiogroup', 'aria-label': 'Why it isn’t actionable' }, Object.keys(REJECT).map(function (k) {
+      var r = h('input', { type: 'radio', name: 'reject-' + i.id, value: k, onchange: function () { chosen = k; dupWrap.hidden = k !== 'duplicate'; } });
+      return h('label', { class: 'choice' }, [r, REJECT[k]]);
+    }));
+    var note = h('input', { class: 'input', type: 'text', placeholder: 'Only the team sees this' });
+    return panel('Reject: not actionable', [
+      h('p', { class: 'meta', text: 'The author gets a kind, plain reply for the reason you choose. Your note stays with the team.' }),
+      radios, dupWrap, field('Note for the team (optional)', note),
+      actions(function () {
+        if (!chosen) { toast('Choose why it isn’t actionable.'); return; }
+        decideCall(i, { action: 'reject', category: chosen, duplicate_of: chosen === 'duplicate' && dup.value ? Number(dup.value) : null, note: note.value }, 'Rejected');
+      }, 'Reject'),
+    ]);
+  }
+  // Implement: the questions (multiple choice + free text), the prompts ("Send it to the team instead?"), the estimate.
+  function implementPanel(i, state, info) {
+    var kids = [];
+    if (state === 'questions' && info.questions && info.questions.length) {
+      var answers = {};
+      kids.push(h('p', { class: 'meta', text: info.message || 'A few quick questions, so it’s built exactly right.' }));
+      var form = h('form', { class: 'qform', onsubmit: function (e) { e.preventDefault(); } });
+      info.questions.forEach(function (q) {
+        var fs = h('fieldset', { class: 'q' }, [h('legend', { text: q.text })]);
+        var other = h('input', { class: 'input', type: 'text', 'aria-label': 'Your own answer to: ' + q.text, placeholder: (q.options || []).length ? 'Or in your own words…' : 'Your answer' });
+        other.addEventListener('input', function () { if (other.value.trim()) { answers[q.id] = other.value.trim(); fs.querySelectorAll('input[type=radio]').forEach(function (r) { r.checked = false; }); } });
+        (q.options || []).forEach(function (o) {
+          fs.appendChild(h('label', { class: 'choice' }, [h('input', { type: 'radio', name: 'q-' + i.id + '-' + q.id, value: o, onchange: function () { answers[q.id] = o; other.value = ''; } }), o]));
+        });
+        fs.appendChild(other);
+        form.appendChild(fs);
+      });
+      var confirm = h('input', { type: 'checkbox', id: 'interp-' + i.id });
+      if (info.interpretation) form.appendChild(h('div', { class: 'interp' }, [h('span', { class: 'fl', text: 'What I’d build' }), h('p', { text: info.interpretation }),
+        h('label', { class: 'choice', for: 'interp-' + i.id }, [confirm, 'Yes, that’s it'])]));
+      var note = h('input', { class: 'input', type: 'text', placeholder: 'Anything else the builder should know? (optional)' });
+      form.appendChild(note);
+      kids.push(form);
+      kids.push(actions(function () {
+        var list = Object.keys(answers).map(function (k) { return { id: k, answer: answers[k] }; });
+        if (!list.length && !confirm.checked) { toast('Answer at least one question, or confirm what I’d build.'); return; }
+        implement(i, { answers: list, confirmed: confirm.checked, note: note.value });
+      }, 'Build it'));
+    } else if (state === 'changed') {
+      kids.push(h('p', { text: info.message || 'The page changed since this feedback was left, so it may no longer apply.' }));
+      kids.push(actions(function () { implement(i, { validity_ack: true }); }, 'Implement anyway', [h('button', { type: 'button', class: 'btn', text: 'Reject it instead', onclick: function () { S.panel = 'reject'; renderDrawer(true); } })]));
+    } else if (['forbidden', 'no_workflow', 'needs_workflow_update', 'no_repo'].indexOf(state) >= 0) {
+      kids.push(h('p', { text: info.message || 'The automatic builder can’t take this one. Send it to the team instead?' }));
+      kids.push(actions(function () { implement(i, { mode: 'team', reason: state }); }, 'Send it to the team'));
+    } else if (state === 'switched_off') {
+      kids.push(h('p', { text: info.message }));
+      kids.push(actions(function () { implement(i, { mode: 'team', reason: state }); }, 'Send it to the team', [h('a', { class: 'btn', href: OPS + '/#settings', target: '_blank', rel: 'noopener', html: 'Settings in Ops ' + ICONS.ext })]));
+    } else {
+      kids.push(h('p', { class: 'meta', text: 'Implement checks the item is still valid, asks you anything that’s unclear, then the builder makes the change. You approve it in Ops before it goes live.' }));
+      kids.push(actions(function () { implement(i); }, state ? 'Try again' : 'Start'));
+    }
+    if (info.estimate && info.estimate.line) kids.push(h('p', { class: 'meta est', text: 'Cost: ' + info.estimate.line }));
+    return panel(state === 'questions' ? 'Implement: a few questions' : 'Implement', kids);
+  }
+  // Live progress: Queued → Building → Ready for your approval → Publishing → Live.
+  function progress(i, state, info) {
+    var idx = -1;
+    STEPS.forEach(function (s, k) { if (s[0] === state) idx = k; });
+    var ol = h('ol', { class: 'steps' }, STEPS.map(function (s, k) {
+      return h('li', { class: k < idx ? 'done' : k === idx ? 'now' : '', 'aria-current': k === idx ? 'step' : null }, [h('span', { class: 'dot', 'aria-hidden': 'true' }), s[1]]);
+    }));
+    var links = [];
+    if (state === 'awaiting_approval') links.push(h('a', { class: 'btn primary', href: OPS + '/#autofix/' + (info.autofix_id || ('feedback/' + i.id)), target: '_blank', rel: 'noopener', html: 'Review and approve in Ops ' + ICONS.ext }));
+    else if (info.autofix_id) links.push(h('a', { class: 'btn sm', href: OPS + '/#autofix/' + info.autofix_id, target: '_blank', rel: 'noopener', html: 'Timeline in Ops ' + ICONS.ext }));
+    if (info.pr_url) links.push(h('a', { class: 'btn sm', href: info.pr_url + '/files', target: '_blank', rel: 'noopener', html: 'See the change ' + ICONS.ext }));
+    if (info.issue_url && state === 'with_team') links.push(h('a', { class: 'btn sm', href: info.issue_url, target: '_blank', rel: 'noopener', html: 'The team’s issue ' + ICONS.ext }));
+    var head = idx >= 0 ? stepLabel(state) : stepLabel(state);
+    return h('div', { class: 'progress' + (idx < 0 ? ' off' : '') }, [
+      h('div', { class: 'fl', text: 'Implement' }),
+      idx >= 0 ? ol : h('p', { class: 'state', text: head }),
+      info.message && idx < 0 ? h('p', { class: 'meta', text: info.message }) : null,
+      state === 'awaiting_approval' ? h('p', { class: 'meta', text: 'The change passed its checks. Nothing goes live until you approve it in Ops.' }) : null,
+      links.length ? h('div', { class: 'panel-actions' }, links) : null,
+      state === 'failed' && isOwner() ? h('button', { type: 'button', class: 'btn sm', text: 'Try Implement again', onclick: function () { implement(i); } }) : null,
+    ]);
+  }
+  // "Still valid?": the latest check, its evidence and time; Check again.
+  function validityCard(i) {
+    var v = i.validity;
+    var kids = [h('div', { class: 'vhead' }, [h('span', { class: 'fl', text: 'Still valid?' }),
+      v ? h('span', { class: 'pill v-' + v.result, text: VALIDITY[v.result] || v.result }) : h('span', { class: 'meta', text: 'Not checked yet' }),
+      v ? h('span', { class: 'meta', text: 'checked ' + ago(v.checked_at) }) : null,
+      h('button', { type: 'button', class: 'btn sm', text: v ? 'Check again' : 'Check now', onclick: function () { checkAgain(i); } })])];
+    if (v && v.summary) kids.push(h('p', { text: v.summary }));
+    if (v && v.evidence && v.evidence.length) kids.push(h('ul', { class: 'evidence' }, v.evidence.map(function (e) { return h('li', { text: e }); })));
+    if (v && v.commits && v.commits.length) kids.push(h('div', { class: 'commits' }, v.commits.map(function (c) {
+      return c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener', text: c.sha + ' · ' + clipWords(c.message, 60) + ' · ' + String(c.date).slice(0, 10) }) : null;
+    })));
+    return h('div', { class: 'validity' + (v ? ' v-' + v.result : '') }, kids);
+  }
   function browser(ua) {
     var b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
     var os = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac OS X/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : '';
@@ -855,6 +1102,7 @@
     var v = location.hash.replace('#', '');
     var m = /^item-(\d+)$/.exec(v);
     if (m) { if (parseInt(m[1], 10) !== S.openId) openItem(parseInt(m[1], 10)); return; }
+    if (v === 'later') { S.filters.status = 'later'; S.view = 'inbox'; loadItems().then(render); return; }
     if (v && v !== S.view && ['overview', 'inbox', 'board', 'themes', 'people'].indexOf(v) >= 0) { S.view = v; render(); }
   });
   boot();

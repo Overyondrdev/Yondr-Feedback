@@ -15,7 +15,10 @@
 //   - Emails to authors go to the staging Outbox (/__staging/outbox), never to anyone's inbox. Nothing is sent to Ops.
 //   - /__staging/test-page: a page with the widget on it (project `staging-test`), to try and test it.
 //   - POST /__staging/ops-event (CI key or owner): pretend Yondr Ops reported an auto-fix (verified / reverted /
-//     rejected) for an item, through the same code as the real Ops call (src/opsync.js).
+//     rejected) or an Implement's progress (event "progress", state) for an item, through the same code as the real
+//     Ops call (src/opsync.js). Implement and "Still valid?" use a stand-in for Ops on staging (src/decisions.js,
+//     src/decide.js): "vague" or short items get questions, "sign-in" is a forbidden area, "already fixed" / "page
+//     changed" in the text give those check results.
 //   - A "STAGING · test data" ribbon on every page.
 import { TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
@@ -265,7 +268,9 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
     if (!ci && !owner) return json({ error: 'A CI key (X-Staging-Key) or an owner signed in with their own account is required.' }, 403);
     const b = await body();
     const r = await opsEvent(env, ctx, { feedback_id: Number(b.feedback_id), autofix_id: Number(b.autofix_id) || 9000 + Number(b.feedback_id),
-      event: String(b.event || ''), live_since: b.live_since || new Date().toISOString() });
+      event: String(b.event || ''), live_since: b.live_since || new Date().toISOString(),
+      // Implement's progress (Queued → Building → Ready for your approval → Publishing; failed), as Ops reports it.
+      ...(b.state ? { state: String(b.state) } : {}), ...(b.event === 'progress' ? { kind: 'implement' } : {}) });
     if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
     return json(r.body, r.status);
   }
@@ -332,7 +337,8 @@ ${owner ? `<h2>Try it as someone else</h2><p>Sign in as one of the fictional tes
 <div class="row">${Object.values(TEST_PEOPLE).map((p) => `<form method="post" action="/__staging/test-login"><input type="hidden" name="as" value="${esc(p.email)}"><button type="submit">${esc(p.name)} · ${esc(p.role || 'staff')}</button></form>`).join('')}</div>
 <h2>Pretend Yondr Ops fixed something</h2><p>What happens to a feedback item when its automatic fix is verified, reverted or rejected.</p>
 <form method="post" action="/__staging/ops-event" class="row"><label for="fid">Item #</label><input id="fid" name="feedback_id" inputmode="numeric" size="5" required>
-<label for="ev">Event</label><select id="ev" name="event"><option value="verified">Fix verified (live)</option><option value="reverted">Fix reverted</option><option value="rejected">Fix rejected by an owner</option></select><button type="submit">Send</button></form>
+<label for="ev">Event</label><select id="ev" name="event"><option value="verified">Fix verified (live)</option><option value="reverted">Fix reverted</option><option value="rejected">Fix rejected by an owner</option><option value="progress">Implement progress (choose the state)</option></select>
+<label for="st">State</label><select id="st" name="state"><option value="">—</option><option value="building">Building</option><option value="awaiting_approval">Ready for approval</option><option value="publishing">Publishing</option><option value="failed">Failed</option></select><button type="submit">Send</button></form>
 <h2>Sample data</h2><form method="post" action="/__staging/seed"><button type="submit" class="alt">Start again with the sample feedback</button></form>
 <h2>CI keys for the end-to-end tests</h2>
 <p>The automatic tests sign in as the test people with a CI key, kept as the GitHub secret <strong>STAGING_TEST_SESSION_KEY</strong>.</p>

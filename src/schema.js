@@ -16,7 +16,9 @@ export const SCHEMA = [
     page_title TEXT,
     type TEXT NOT NULL,                -- bug | design | content | idea | question | praise | other
     priority TEXT NOT NULL DEFAULT 'normal',  -- low | normal | high | critical
-    status TEXT NOT NULL DEFAULT 'new',       -- new | reviewing | agreed | planned | done | wont_do
+    status TEXT NOT NULL DEFAULT 'new',       -- new | reviewing | agreed | planned | done | wont_do (Denied); since 2026-12 also
+                                              -- later | implementing | rejected (owner decisions, src/decisions.js) |
+                                              -- already_fixed ("Still valid?" found it fixed)
     title TEXT,
     message TEXT NOT NULL,
     assignee TEXT,
@@ -156,12 +158,35 @@ export const ADDED_COLUMNS = [
   ['feedback', 'asset_label', 'TEXT'],
   ['feedback', 'section_json', 'TEXT'],
   ['feedback', 'topic', 'TEXT'],
+  // Owner decisions (2026-12, src/decisions.js): Implement / Deny / Later / Reject. All nullable; existing rows unchanged.
+  //   decided_by, decided_at  the owner who last decided and when
+  //   decision_reason         Deny: the reason the author sees (also posted as a reply)
+  //   reject_category         Reject: duplicate | spam | not_an_issue | cant_reproduce | other; duplicate_of = item id
+  //   remind_on               Later: YYYY-MM-DD; Yondr Ops reminds the owners that day
+  //   implement_state         Implement: questions | forbidden | no_workflow | needs_workflow_update | no_repo |
+  //                           switched_off | queued | building | awaiting_approval | publishing | live | failed |
+  //                           with_team | cancelled | rejected | reverted
+  //   implement_json          Implement: { questions, interpretation, answers, round, estimate, message, autofix_id,
+  //                           issue_url, pr_url } (JSON)
+  ['feedback', 'decided_by', 'TEXT'],
+  ['feedback', 'decided_at', 'TEXT'],
+  ['feedback', 'decision_reason', 'TEXT'],
+  ['feedback', 'reject_category', 'TEXT'],
+  ['feedback', 'duplicate_of', 'INTEGER'],
+  ['feedback', 'remind_on', 'TEXT'],
+  ['feedback', 'implement_state', 'TEXT'],
+  ['feedback', 'implement_json', 'TEXT'],
+  // "Still valid?" (2026-12, Yondr Ops src/validity.js): the latest check of the item against the repository.
+  //   validity_state  fixed | changed | still_valid | cant_tell; validity_json { result, summary, evidence, checked_at, commits }
+  ['feedback', 'validity_state', 'TEXT'],
+  ['feedback', 'validity_json', 'TEXT'],
 ];
 
 // Run after the columns exist.
 export const AFTER = [
   `CREATE INDEX IF NOT EXISTS feedback_project ON feedback(project, created_at)`,
   `CREATE INDEX IF NOT EXISTS feedback_asset ON feedback(project, asset)`,
+  `CREATE INDEX IF NOT EXISTS feedback_remind ON feedback(status, remind_on)`,
   // Backfill: before `project` existed, `site` (v1 | v2 | portal) said which website the feedback was about.
   // Also catches rows the old website Worker writes during the switch-over.
   `UPDATE feedback SET project = site WHERE project IS NULL`,
