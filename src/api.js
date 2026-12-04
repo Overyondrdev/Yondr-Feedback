@@ -10,6 +10,7 @@ import { emailMe, emailMode, maybeFlush, queueNotice, setEmailMe } from './notif
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
+import { opsRoles } from './ops-roles.js';
 
 const TYPES = ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other'];
 const PRIORITIES = ['low', 'normal', 'high', 'critical'];
@@ -456,6 +457,12 @@ async function admins(req, env, user, role) {
   const problem = adminChangeProblem({ method: req.method, actorRole: role, actorEmail: user.email, targetEmail: email,
     targetRole: /^[^@\s]+@overyondr\.com$/.test(email) ? await roleOf(env.DB, email) : null });
   if (problem) return err(problem[0], problem[1]);
+  // Never lock out: the last owner can't be demoted or removed.
+  const targetIsOwner = (await roleOf(env.DB, email)) === 'owner';
+  if (targetIsOwner && (req.method === 'DELETE' || b.role !== 'owner')) {
+    const owners = (await env.DB.prepare("SELECT COUNT(*) AS n FROM admins WHERE role = 'owner'").first()).n;
+    if (owners <= 1) return err(409, 'This is the last owner. Make someone else an owner first.');
+  }
   if (req.method === 'POST') {
     const newRole = b.role === 'owner' && role === 'owner' ? 'owner' : 'admin';
     await env.DB.prepare('INSERT INTO admins (email, role, added_by, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(email) DO UPDATE SET role = excluded.role')
@@ -524,6 +531,8 @@ async function route(request, env, url, user, ctx, role, seg) {
   if (seg[0] === 'stats' && m === 'GET') return adminOnly(() => stats(env));
   if (seg[0] === 'summary') return adminOnly(() => (m === 'POST' ? summarize(env, user) : latestSummary(env)));
   if (seg[0] === 'admins') return adminOnly(() => admins(request, env, user, role));
+  // Roles from Yondr Ops (owners only; ./ops-roles.js).
+  if (seg[0] === 'ops' && seg[1] === 'roles' && seg.length === 2) return opsRoles(request, env, user);
   if (seg[0] === 'export.csv' && m === 'GET') return adminOnly(() => exportCsv(env));
   return err(404, 'Not found');
 }

@@ -13,6 +13,7 @@ export const ORIGIN_RE = /^https:\/\/([a-z0-9-]+\.)*overyondrdev\.com$/;
 export const STAGING_ORIGIN_RE = /^https:\/\/staging-[a-z0-9-]+\.overyondrdev\.com$/;
 export const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?$/;
 export const CSRF_HEADER = 'x-yondr-feedback';
+export const OPS_ORIGIN = 'https://ops.overyondrdev.com';
 export const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export function isAllowedOrigin(origin, env = {}) {
@@ -54,7 +55,11 @@ export function preflight(request, env) {
 export function csrfProblem(request, env) {
   if (SAFE_METHODS.has(request.method)) return null;
   if (request.headers.get(CSRF_HEADER) !== '1') return 'Missing X-Yondr-Feedback header.';
-  if (!isAllowedOrigin(request.headers.get('origin'), env)) return 'Origin not allowed.';
+  const origin = request.headers.get('origin');
+  // Yondr Ops' role changes (./ops-roles.js) come from Ops itself, with the person's own session; on staging too (the
+  // end-to-end tests play Ops), for this one path only.
+  if (origin === OPS_ORIGIN && new URL(request.url).pathname === '/api/ops/roles') return null;
+  if (!isAllowedOrigin(origin, env)) return 'Origin not allowed.';
   return null;
 }
 

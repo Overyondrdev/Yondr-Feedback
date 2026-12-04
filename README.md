@@ -267,7 +267,24 @@ The widget doesn't load the picker.
 
 Roles live in the D1 `admins` table: `owner` or `admin`. Admins see and manage all feedback and add admins; only an
 owner can add owners, change an owner's role or remove an owner; nobody can remove themselves. Everyone else who
-signs in sees an "Admins only" page (the widget works for every `@overyondr.com` person).
+signs in sees an "Admins only" page (the widget works for every `@overyondr.com` person). **The last owner can't be
+demoted or removed** (409 "This is the last owner").
+
+### Roles from Yondr Ops
+
+Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec 2026: one place for every
+portal's roles). Ops never writes this database: it calls this tool's own endpoint, over its service binding `FEEDBACK`,
+with the owner's own `yondr_session` (nothing else of theirs), `X-Yondr-Feedback: 1` and
+`Origin: https://ops.overyondrdev.com` (`src/ops-roles.js`):
+
+| Method + path | What |
+| --- | --- |
+| `GET /api/ops/roles` | `{ portal: 'feedback', roles: [{ id, label, admin }], none_label, hint, people: [{ email, name, role, locked, granted_by, granted_at }] }` |
+| `PUT /api/ops/roles` | `{ email, role }` (`'admin'`, `'owner'` or `null` = no role) → `{ ok, changed, people }` |
+
+Only **owners** may use it (admins and staff get 403). The usual rules apply (`@overyondr.com` only, owner rules), plus:
+nobody changes their own role from Ops, and the last owner stays (409). Each change is in the activity log
+(`admin_added` / `admin_removed`) with `"via": "ops"` and the owner who made it.
 
 ## Yondr Ops: auto-fix and critical alerts
 
@@ -436,6 +453,7 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
 | `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
 | `POST ops/autofix`, `POST ops/notify` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
+| `GET/PUT ops/roles` | owners (their own session, from Ops) | See *Admin* → *Roles from Yondr Ops* |
 | `GET attachments/:id` | author or admin | Screenshot image |
 | `POST client-errors` | anyone (60/hour) | `{ project, page_path, errors: [{ message, source, count, page_path? }] }` (≤ 20) → 202 `{ accepted, forwarded }` |
 | `GET client-errors?project=&days=` | admins | `{ items: [...], byProject: [{ project, n, distinct_errors, last_seen }] }` |
@@ -462,7 +480,8 @@ the background), Ops reports and author emails. An unexpected error is a JSON me
   running locally with `DEV_EMAIL`. Preflights from other origins get 403. The cookie is `SameSite=Lax` on
   `.overyondrdev.com`, so other sites' requests carry no cookie anyway.
 - **CSRF**: every POST/PATCH/DELETE needs `X-Yondr-Feedback: 1` (a custom header, so browsers must preflight) **and**
-  an allowed `Origin`. The widget and the admin send both.
+  an allowed `Origin`. The widget and the admin send both. `PUT /api/ops/roles` also accepts
+  `Origin: https://ops.overyondrdev.com` on staging (that path only), so the end-to-end tests can play Ops.
 - Static files are bundled into the Worker (`public/` → `src/static.generated.js` at build), so nothing is served
   without these checks. The admin page has a strict CSP and can't be framed. Public files: `/widget.js` (5 min cache),
   `/brand/*` (30 days, `Access-Control-Allow-Origin: *` for the fonts).
