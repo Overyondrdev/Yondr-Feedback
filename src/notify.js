@@ -16,7 +16,11 @@ export const WINDOW_MS = 60 * 60_000;         // one email per item per hour
 export const EXPIRE_MS = 3 * 24 * 60 * 60_000; // news older than 3 days that never went out is dropped
 export const FROM = 'feedback@overyondrdev.com';
 export const FROM_NAME = 'Yondr Feedback';
-const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do' };
+const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+  implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
+// Owner decisions that are not news for the author: parking an item (Later) and starting to build it (owner's rule,
+// 4 Dec 2026: "Later sends nothing"; the author hears when it is live).
+export const QUIET = ['later', 'implementing'];
 const PROJECTS = { v1: 'the website (V1)', v2: 'the website (V2)', portal: 'the Dev Portal', ads: 'the ad library', requests: 'Marketing requests',
   cards: 'Christmas cards', assets: 'the Asset Library' };
 
@@ -45,7 +49,7 @@ export async function setEmailMe(db, email, on) {
 export function isNews(item, actor, kind, detail = {}) {
   if (!item || !/^[^@\s]+@[^@\s]+$/.test(item.author_email || '')) return false;
   if (actor && String(actor).toLowerCase() === item.author_email) return false; // their own change
-  if (kind === 'status') return !!detail.to && detail.from !== detail.to;
+  if (kind === 'status') return !!detail.to && detail.from !== detail.to && !QUIET.includes(detail.to) && !(detail.from === 'later' && detail.to === 'new');
   if (kind === 'comment') return !detail.internal && !!String(detail.body || '').trim();
   return false;
 }
@@ -76,7 +80,11 @@ export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
   const status = first && last && STATUS[last.detail.to] && first.detail.from !== last.detail.to
     ? { from: STATUS[first.detail.from] || first.detail.from, to: STATUS[last.detail.to] } : null;
   const what = clip(item.title || item.message, 80);
-  const subject = status && !comments.length ? `Your feedback #${item.id} is now ${status.to}`
+  // Denied, Rejected, Already fixed: a kind subject, the reason is in the reply.
+  const kindTo = last && ['wont_do', 'rejected'].includes(last.detail.to) ? `About your feedback #${item.id}`
+    : last && last.detail.to === 'already_fixed' ? `Your feedback #${item.id} was already fixed — thanks!` : null;
+  const subject = kindTo && status ? kindTo
+    : status && !comments.length ? `Your feedback #${item.id} is now ${status.to}`
     : comments.length && !status ? `New reply on your feedback #${item.id}`
     : `Updates on your feedback #${item.id}`;
   const where = PROJECTS[item.project || item.site] || item.project || item.site || 'a Yondr site';

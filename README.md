@@ -270,6 +270,57 @@ owner can add owners, change an owner's role or remove an owner; nobody can remo
 signs in sees an "Admins only" page (the widget works for every `@overyondr.com` person). **The last owner can't be
 demoted or removed** (409 "This is the last owner").
 
+### Owner decisions: Implement, Deny, Later, Reject
+
+Owner's decision, 4 Dec 2026: *"as an owner I need the ability to have the system implement feedback from the feedback
+widget, deny feedback, leave it for later, and reject feedback. The implementation needs to be seamless. If the feedback
+is ambiguous then the owner should be prompted with questions t make it perfect."* (`src/decisions.js`, `src/decide.js`).
+
+Every item still waiting for a decision (New, In review, Agreed, Planned) shows four buttons to **owners**, in the Inbox
+row and at the top of the item: **Implement** (primary), **Later**, **Deny**, **Reject**. Admins and staff don't see them
+and the API refuses them (403); only owners can set those statuses by hand too (Implementing only through Implement).
+Every decision is in the activity log (`decided`) with the owner.
+
+| Action | Status | What happens |
+| --- | --- | --- |
+| **Implement** | `implementing` | The system builds it (below). |
+| **Deny** | `wont_do` (shown as **Denied**) | "We won't do this": valid but declined. Optional reason, posted as a reply the author sees (or a kind default); a kind email. |
+| **Later** | `later` | Parked, out of the active queue (Open). Optional **remind me on** date (`remind_on`): Yondr Ops reminds the owners that day (`feedback_later_due`). Optional note for the team. **No email.** |
+| **Reject** | `rejected` (shown to authors as Closed) | Not actionable: **duplicate** (of #n), **spam**, **not an issue**, **can't reproduce**, **other**. The author gets a kind reply for the category; the owner's note stays internal. |
+| **Reopen** | `new` | From Later, Denied, Rejected or Already fixed. |
+
+Inbox quick filters: **Open** (the active queue) · **New** · **Later** · **Implementing** · **Done** · **Denied** ·
+**Rejected** · **Already fixed** · All. Ops' reminder links to `/admin#later`.
+
+**Implement, step by step** (a single click; nothing to do in GitHub):
+
+1. **Still valid?** first (below). Already fixed → the item moves to Already fixed, nothing is built. The page changed →
+   "Implement anyway?".
+2. **Ambiguity check** in Yondr Ops (Workers AI). Not clear enough → 1–4 short questions appear in the item, multiple
+   choice plus "in your own words", with "What I'd build" to confirm and an optional note. **Build it** sends the answers
+   back (at most two rounds). No issue is opened while questions are open, and the status doesn't change.
+3. Ops says when the automatic builder can't take it: a change in sign-in, config, CI or dependencies, a repository
+   without the builder, or one whose builder doesn't take owner requests yet → **Send it to the team** opens a normal
+   issue with the brief (status Planned). The builder switched off in Ops is said plainly.
+4. Clear → **Implementing**, with live progress on the item (refreshing every 8 seconds): **Queued → Building → Ready
+   for your approval → Publishing → Live**. "Ready for your approval" links to the fix in Ops (**Review and approve in
+   Ops**; nothing goes live without it) and the change on GitHub. Live → **Done** with *"Done: built automatically and
+   live since …"*; the author gets the usual email. A build that fails → **Planned** with a team note (a person takes it).
+5. The cost estimate (about $2 a run, and this month's spend) is shown with the questions.
+
+### Still valid?
+
+Owner's decision, 4 Dec 2026: *"the tool needs to check that the feedback is still valid … If it's clearly been fixed
+then the feedback listing needs to not be valid for review any longer"*. Yondr Ops compares the item with the
+repository's git history since it was left and the page's current source (its README "Still valid?"), before every
+Implement, when an admin or owner clicks **Check now / Check again** on the item (`POST /api/feedback/:id/check`), and
+daily for open items whose repository changed. Each item shows the latest result: **Fixed**, **Changed**, **Still
+valid** or **Can't tell**, the summary (e.g. "the heading now reads X; changed in #12 on 28 Nov"), the evidence, the
+commits and when it was checked. Only a clear **Fixed** moves an item still in review (New, In review, Agreed, Planned,
+Later) to **Already fixed** (`already_fixed`): never deleted, under its own filter, **Reopen** if the check was wrong.
+The author gets *"This was already fixed. Thanks!"* (the usual email rules). Changed and Can't tell stay in review,
+flagged on the item and in the Inbox row.
+
 ### Roles from Yondr Ops
 
 Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec 2026: one place for every
@@ -321,6 +372,12 @@ repository. The widget's bug notice tells people not to put personal or confiden
 do**, or is deleted or withdrawn (`status: "deleted"`), the same report goes to `/api/autofix/feedback`, so Ops can
 stop a queued fix, tell the owners about one under way (never merged or reverted automatically) or triage it again.
 
+**Implement and Still valid?** (above): `POST https://ops.overyondrdev.com/api/autofix/implement` and
+`POST …/api/autofix/validity`, synchronously (the owner is waiting for the questions), with `X-Ops-Token`, the same
+redacted fields as above plus the section heading and trail, `created_at`, the owner's answers (question + answer,
+redacted), note, interpretation, `confirmed`, `round`, `mode` (`check` / `team`) and `validity_ack`. No author, no
+owner's name. Later, Rejected and Already fixed count as closed, like Done and Won't do.
+
 ### From Ops
 
 Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <OPS_INGEST_TOKEN>`, `X-Yondr-Feedback:
@@ -332,6 +389,11 @@ Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <O
   `reverted` / `rejected` → back to **In review** with a comment that the team looks at it again. An item an admin
   marked **Won't do** keeps its status and gets an internal note. Comment author and activity actor: `yondr-ops`.
   Once per fix and event; the author gets the usual email. These changes are never reported back to Ops.
+- `POST /api/ops/autofix` `{ feedback_id, autofix_id, event: "progress", state, kind?, issue_url?, pr_url?, message? }`:
+  where a fix stands (`queued`, `building`, `awaiting_approval`, `publishing`, `failed`, `cancelled`, `with_team`), shown
+  on the item. An item being implemented that fails or goes to the team becomes **Planned** (team note). Once per state.
+- `POST /api/ops/autofix` `{ feedback_id, event: "validity", validity: { result, summary, evidence, checked_at, commits } }`:
+  Ops' daily "Still valid?" result (no `autofix_id`); Fixed closes an item still in review as Already fixed.
 - `POST /api/ops/notify`: sends author emails that waited for their hour.
 
 In the admin, each item's details have an **Auto-fix** row linking to its status in Ops
@@ -344,7 +406,10 @@ When someone else **replies publicly** to an item (internal notes never) or **ch
 Ops when an automatic fix goes live or is undone), the author gets an email from **feedback@overyondrdev.com**
 ("Yondr Feedback"): what changed (net status change, e.g. "New → Done"), the replies, and a link to the page with
 "Give feedback → My feedback". **At most one email per item per hour**: news within the hour is collected and sent as
-one email when the hour is over. Nobody is emailed about their own changes. Each person can turn it off with **Email me
+one email when the hour is over. Nobody is emailed about their own changes. Owner decisions: **Deny** and **Reject** send
+a kind email (subject "About your feedback #n", the reason or the category's reply in it); **Already fixed** sends "Your
+feedback #n was already fixed — thanks!"; **Later**, **Implement** (while it is being built) and reopening from Later
+send nothing; the author hears when it is live (Done). Each person can turn it off with **Email me
 about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`).
 
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
@@ -380,12 +445,16 @@ Owner, Ben Admin, Cy Staff, Dee New), a red **STAGING** ribbon on the admin and 
 - **CORS**: staging answers only `https://staging-*.overyondrdev.com` (the portals' staging twins and its own pages), so
   a staging portal can load `https://staging-feedback.overyondrdev.com/widget.js`; live sites can't write into staging.
 - **No Ops**: nothing is reported to Yondr Ops (no `OPS_INGEST_TOKEN`, and the code refuses on staging anyway).
+  Implement and "Still valid?" use a stand-in for Ops (`src/decisions.js` `stagingImplement`, `src/decide.js`
+  `stagingValidity`): "vague" or short items get two questions, "sign-in" is a forbidden area, "already fixed" / "page
+  changed" in the text give those results; the Ops simulator moves an Implement on (building, ready for approval, live).
+  `e2e/decisions.spec.mjs` runs the four actions, the question flow, progress and the check through the real UI.
 - **Emails** go to the Outbox. **Test sign-in** (`yondr_test_session`, staging key `STAGING_TEST_JWK`) only when
   `STAGING = "1"`; `scripts/check-staging.mjs` (in `npm run check`) fails if production ever gets staging settings, or
   staging shares a host, database, KV namespace or a secret that sends email or reports to Ops.
 - **Staging tools** (`/__staging/`): try it as a test person (owners from the staging secret `STAGING_OWNER_EMAILS`),
   **the test page** with the widget (`/__staging/test-page`, `?project=requests` for that project's types and
-  "Which part?", `?toolbar=website` for the website toolbar and tour), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected through the real code,
+  "Which part?", `?toolbar=website` for the website toolbar and tour), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected, or an Implement's progress, through the real code,
   `POST /__staging/ops-event`), start again with sample feedback, CI keys. Every `/__staging/` path is a 404 in production.
 
 | Command | What |
@@ -427,6 +496,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `settings` | Tool settings (`page_visibility`), who changed them and when |
 | `notify_prefs` | Each person's "Email me about my feedback" (`email_me`; no row = on) |
 | `author_notices` | News for an author (`status` / `comment`), `sent_at` and `outcome` (`sent`, `off`, `gone`, `failed`, `expired`) |
+| `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
 | `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
 
@@ -452,6 +522,8 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `POST feedback` | anyone | `{ project, asset?, assetLabel?, topic?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json`. `topic` is optional (an id; anything else is stored as none) |
 | `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
 | `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
+| `POST feedback/:id/decision` | **owners** | `{ action: 'implement' \| 'deny' \| 'later' \| 'reject' \| 'reopen', reason?, remind_on?, category?, duplicate_of?, note?, answers?: [{ id, answer }], confirmed?, mode?: 'team', validity_ack? }` → the item (as `GET feedback/:id`). 403 for admins and staff; 503 for Implement when Ops isn't connected |
+| `POST feedback/:id/check` | admins, owners | "Still valid?" now → the item |
 | `POST ops/autofix`, `POST ops/notify` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
 | `GET/PUT ops/roles` | owners (their own session, from Ops) | See *Admin* → *Roles from Yondr Ops* |
 | `GET attachments/:id` | author or admin | Screenshot image |
@@ -459,7 +531,9 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `GET client-errors?project=&days=` | admins | `{ items: [...], byProject: [{ project, n, distinct_errors, last_seen }] }` |
 | `GET stats`, `GET/POST summary`, `GET/POST/DELETE admins`, `GET export.csv` | admins | Dashboard data |
 
-Every item (list and detail) has `section`: the section object above, or `null` for older items. `export.csv` has a
+Every item (list and detail) has `section`: the section object above, or `null` for older items; and `implement` and
+`validity` (parsed, or `null`). `PATCH feedback/:id` with `status` `later`, `wont_do`, `rejected` or `already_fixed` is
+owners only (403); `implementing` only through Implement (400). `export.csv` has a
 `section` column (its heading).
 
 **Brief hiccups** (`src/resilience.js`): D1 or KV sometimes fails for a moment. The schema check is retried three times

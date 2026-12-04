@@ -104,7 +104,7 @@ test('opsEffect: verified → Done; reverted/rejected → In review; Won’t do 
   const w = opsEffect({ status: 'wont_do' }, 'verified', { autofixId: 4 });
   assert.equal(w.status, null);
   assert.equal(w.internal, true);
-  assert.equal(validOpsEvent({ feedback_id: 1, autofix_id: 2, event: 'merged' }).error, 'event must be one of: verified, reverted, rejected.');
+  assert.equal(validOpsEvent({ feedback_id: 1, autofix_id: 2, event: 'merged' }).error, 'event must be one of: verified, reverted, rejected, progress, validity.');
   assert.ok(validOpsEvent({ feedback_id: 1, autofix_id: 2, event: 'verified', live_since: '2026-12-03T00:00:00Z' }).event);
 });
 
@@ -203,7 +203,7 @@ test('Ops: reverted goes back to In review; Won’t do stays with an internal no
   await opsCall({ feedback_id: data.id, autofix_id: 3, event: 'reverted' });
   assert.equal((await call(`feedback/${data.id}`)).data.item.status, 'reviewing');
   assert.equal(reported, 0, 'no loop back to Ops');
-  await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'wont_do' } });
+  await call(`feedback/${data.id}`, { method: 'PATCH', as: OWNER, body: { status: 'wont_do' } });
   await opsCall({ feedback_id: data.id, autofix_id: 4, event: 'verified' });
   const d = await call(`feedback/${data.id}`, { as: ADMIN });
   assert.equal(d.data.item.status, 'wont_do');

@@ -31,7 +31,7 @@ export const reset = (seed = false) => staging('POST', '/__staging/reset', { see
 /** Emails the tool would have sent (newest first). */
 export const outbox = async () => (await staging('GET', '/__staging/outbox.json')).emails;
 /** Pretend Yondr Ops reported an auto-fix event for an item (same code as the real Ops call). */
-export const opsEvent = (feedbackId, event) => staging('POST', '/__staging/ops-event', { feedback_id: feedbackId, event });
+export const opsEvent = (feedbackId, event, extra = {}) => staging('POST', '/__staging/ops-event', { feedback_id: feedbackId, event, ...extra });
 
 /** Sign a browser context in as a test person (sets the staging-only test session cookie). */
 export async function signInAs(context, email) {

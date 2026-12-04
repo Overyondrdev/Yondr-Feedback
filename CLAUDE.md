@@ -18,6 +18,7 @@ CORS, hosts or deploys.
 | `src/http.js` | CORS origin rule and CSRF rule (the API's cross-origin contract) |
 | `src/api.js` | The API (`/api/*`), incl. the admin-role rules (`adminChangeProblem`) |
 | `src/schema.js` | D1 schema, applied automatically; additive changes only (`ADDED_COLUMNS`) |
+| `src/decisions.js`, `src/decide.js` | Owner decisions (Implement / Deny / Later / Reject / Reopen, owners only), Implement's questions and progress with Ops, the "Still valid?" result (Already fixed) |
 | `src/ops.js` | Reports new/changed items to Yondr Ops (auto-fix triage, `feedback_critical`); no personal data |
 | `src/client-errors.js` | Browser-error reports from embedding pages (`/api/client-errors`): redaction, rate limit, Ops forwarding |
 | `src/auth.js` | Who is signed in (Yondr session; `DEV_EMAIL` locally; staging test sign-in) and their admin role |
