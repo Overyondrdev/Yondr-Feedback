@@ -1,0 +1,100 @@
+# Auto-fix guard: the mechanical guardrails for automatic-fix pull requests (label `autofix`), checked again on every
+# push to them. Fails if the change touches a forbidden path, has more than MAX_FILES files / MAX_LINES changed lines,
+# or adds binaries/symlinks/submodules. It never turns auto-merge ON: an automatic fix goes live only after an owner
+# approves it in Yondr Ops (owner's decision, 2 Dec 2026). On success it makes sure auto-merge is OFF (a new push needs
+# a new approval) and reports "awaiting_approval" to Ops, which alerts the owners. When an owner clicks "Approve and
+# publish", Ops turns on auto-merge (squash); GitHub then merges only once the required checks (CI "build") pass.
+# On failure it turns auto-merge off and tells Yondr Ops (checks_failed).
+# Nothing from the pull request is run: its files are only checked out to be compared with git.
+# Setup: Overyondrdev/yondr-ops README "Auto-fix".
+name: Auto-fix guard
+
+on:
+  pull_request:
+    types: [opened, labeled, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: autofix-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  OPS_URL: https://ops.overyondrdev.com
+  MAX_FILES: '10'
+  MAX_LINES: '200'
+  # Keep in sync with autofix.yml.
+  FORBIDDEN: '^(\.github/|\.claude/|\.mcp\.json$|scripts/|e2e/|migrations/|.*/migrations/|test-results/|(.*/)?wrangler\.(json|jsonc|toml)$|(.*/)?package(-lock)?\.json$|(.*/)?\.npmrc$|\.nvmrc$|(.*/)?[^/]*session(\.d)?\.[cm]?[jt]s$|(.*/)?staging\.[jt]s$|(.*/)?test-people(\.d)?\.[jt]s$|(.*/)?ops-roles\.[jt]s$|(.*/)?ops-health\.[jt]s$|(.*/)?schema\.(js|ts|sql)$|(.*/)?static\.generated\.js$|test/helpers\.[cm]?[jt]s$|test/apply-migrations\.[jt]s$|test/[^/]*(auth|access|signin|session|http|csrf|staging|ops-?roles|ops-?health|schema|rules|decisions|client-errors|ops|loop|worker|render|usage)[^/]*$|(.*/)?tsconfig\.json$|(.*/)?CLAUDE\.md$|(.*/)?AGENTS\.md$|SECURITY\.md$|LICENSE$|(.*/)?\.env|(.*/)?\.dev\.vars|\.gitmodules$|(.*/)?\.gitattributes$|(.*/)?\.gitignore$|\.editorconfig$|src/index\.js$|src/auth\.js$|src/http\.js$|src/ops\.js$|src/opsync\.js$|src/decisions\.js$|src/decide\.js$|src/client-errors\.js$)'
+
+jobs:
+  guard:
+    # Only automatic-fix pull requests from this repository's own autofix/ops-<id> branches.
+    if: >-
+      contains(github.event.pull_request.labels.*.name, 'autofix') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'autofix/ops-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out the pull request (to compare only; nothing is run)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check paths, size and file types; then wait for the owner's approval in Ops
+        env:
+          PR_TOKEN: ${{ secrets.AUTOFIX_PR_TOKEN }}
+          OPS_TOKEN: ${{ secrets.OPS_INGEST_TOKEN }}
+          ACTORS: ${{ vars.AUTOFIX_ACTORS }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          SENDER: ${{ github.event.sender.login }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          ops_id=$(printf '%s' "$HEAD_REF" | sed -nE 's#^autofix/ops-([0-9]{1,9})$#\1#p')
+          problems=()
+          case ",$ACTORS," in *",$AUTHOR,"*) ;; *) problems+=("opened by $AUTHOR, who is not in AUTOFIX_ACTORS");; esac
+          [ -n "$ops_id" ] || problems+=("branch $HEAD_REF is not autofix/ops-<id>")
+          git -c core.hooksPath=/dev/null fetch -q --no-tags origin "$BASE" 2>/dev/null || true
+          mb=$(git merge-base "$BASE" "$HEAD")
+          raw=$(git diff --no-renames --raw "$mb" "$HEAD")
+          stat=$(git diff --no-renames --numstat "$mb" "$HEAD")
+          if printf '%s\n' "$raw" | awk '{print $1 $2}' | grep -Eq '(120000|160000)'; then problems+=("adds or edits a symlink or submodule"); fi
+          if printf '%s\n' "$stat" | grep -Eq '^-\s+-\s'; then problems+=("contains a binary file"); fi
+          files=$(printf '%s\n' "$stat" | grep -c . || true)
+          lines=$(printf '%s\n' "$stat" | awk '{s += $1 + $2} END {print s + 0}')
+          bad=$(printf '%s\n' "$stat" | cut -f3- | grep -E "$FORBIDDEN" || true)
+          [ -z "$bad" ] || problems+=("touches protected paths: $(printf "%s " "$bad" | tr "\n" " ")")
+          [ "$files" -le "$MAX_FILES" ] || problems+=("$files files (limit $MAX_FILES)")
+          [ "$lines" -le "$MAX_LINES" ] || problems+=("$lines changed lines (limit $MAX_LINES)")
+          [ "$files" -ge 1 ] || problems+=("no changes")
+          echo "Files: $files, changed lines: $lines"
+          printf '%s\n' "$stat"
+
+          report() {
+            [ -n "$ops_id" ] && [ -n "$OPS_TOKEN" ] || return 0
+            jq -n --argjson id "$ops_id" --arg s "$1" --arg m "$2" --arg pr "$PR_URL" '{id: $id, status: $s, actor: "autofix-guard", message: $m, pr_url: $pr}' |
+              curl -fsS --max-time 20 -X POST -H "X-Ops-Token: $OPS_TOKEN" -H 'content-type: application/json' --data-binary @- "$OPS_URL/api/autofix/events" > /dev/null \
+              || echo "::warning::Couldn't report to ops"
+          }
+          if [ ${#problems[@]} -gt 0 ]; then
+            msg="Auto-fix guard failed: $(IFS='; '; echo "${problems[*]}")"
+            echo "::error::$msg"
+            [ -n "$PR_TOKEN" ] && GH_TOKEN="$PR_TOKEN" gh pr merge "$PR" --repo "$REPO" --disable-auto 2>/dev/null || true
+            report checks_failed "$msg. Auto-merge is off; a person decides."
+            exit 1
+          fi
+          # Never auto-merge here: the owner approves each fix in Ops ("Approve and publish"), which turns auto-merge on.
+          # Turn it off in case it is on (e.g. a push after an approval: the new commit needs a new approval).
+          [ -n "$PR_TOKEN" ] && GH_TOKEN="$PR_TOKEN" gh pr merge "$PR" --repo "$REPO" --disable-auto 2>/dev/null || true
+          report awaiting_approval "Guard passed ($files files, $lines changed lines). Waiting for an owner to approve it in Ops (Auto-fixes → Approve and publish); nothing merges before that."
+          echo "Guard passed ($files files, $lines lines). Auto-merge stays off: the fix waits for an owner's approval in Yondr Ops ($OPS_URL/#autofix/$ops_id)."

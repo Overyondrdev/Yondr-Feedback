@@ -33,6 +33,23 @@ CORS, hosts or deploys.
 | `scripts/check.mjs` | Repo rules: syntax, Wrangler safety, no personal emails, no Squarespace hosts, no secrets (`scripts/secret-scan.mjs`) |
 | `test/` | `node --test`; `test/helpers.js` stands in for D1 with `node:sqlite` |
 
+## Auto-fix
+`.github/workflows/autofix.yml`, `autofix-guard.yml` and `autofix-report.yml` let Yondr Ops fix objective bugs from the
+feedback tool, and build an owner's **Implement** requests, automatically (rules: overyondr-website-v1
+docs/OPERATIONS.md §6.3; flow, setup and security: `Overyondrdev/yondr-ops` README "Auto-fix"). Only issues labelled
+`autofix` by the ops account (variable `AUTOFIX_ACTORS`) start them, and nothing runs until the `OPS_INGEST_TOKEN`,
+`ANTHROPIC_API_KEY` and `AUTOFIX_PR_TOKEN` secrets reach this repository. The builder runs `npm run check`, `npm test`
+and `npm run deploy:dry`; it may never change sign-in, routing and security headers (`src/index.js`, `src/auth.js`, the
+session copy), CORS/CSRF (`src/http.js`), everything that talks to Ops or carries owner decisions (`src/ops.js`,
+`src/opsync.js`, `src/decisions.js`, `src/decide.js`), the browser-error redaction (`src/client-errors.js`),
+`src/ops-roles.js`, the schema and `migrations/`, staging and its fictional people, `scripts/`, `e2e/`, Wrangler/CI
+config, dependencies and the tests of those areas (`FORBIDDEN`, checked twice). Its pull requests go live only after an
+owner's **Approve and publish** in Ops, which asks the owner to try the branch on staging first (`npm run
+deploy:staging`). The merge is not live until someone runs `npm run deploy`: Ops waits for that deployment (and reminds
+the owners), then watches the feedback tool and reverts automatically if anything breaks (a revert needs a deploy too).
+Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`; changes to these workflows go through the owner
+(CODEOWNERS `.github/`).
+
 ## Rules
 - **Same data**: D1 `yondr-feedback` and KV `yondr-feedback-screenshots` hold live feedback. Schema changes must be
   additive and idempotent (nullable columns via `ADDED_COLUMNS`, `IF NOT EXISTS`); never drop, rename or rewrite.
