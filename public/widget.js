@@ -2049,7 +2049,7 @@ button,textarea,select{font:inherit;color:inherit}button{cursor:pointer}\
 .cm .who{font-size:12.5px;font-weight:700;color:var(--g);display:flex;flex-wrap:wrap;gap:6px;align-items:center}\
 .cm .who span.t{font-weight:400;color:var(--moss)}\
 .cm p{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}\
-label.lb{display:block;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--moss);margin:12px 0 6px}\
+label.lb,span.lb{display:block;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--moss);margin:12px 0 6px}\
 textarea{display:block;width:100%;min-height:84px;resize:vertical;border:1.5px solid var(--stone);border-radius:10px;background:#fff;padding:9px 12px;font-size:15px;line-height:1.45}\
 textarea:focus{outline:0;border-color:var(--g);box-shadow:0 0 0 3px rgba(218,255,107,.7)}\
 select{min-height:36px;border:1.5px solid var(--stone);border-radius:10px;background:#fff;padding:0 10px}\
@@ -2371,6 +2371,12 @@ select{min-height:36px;border:1.5px solid var(--stone);border-radius:10px;backgr
     // The feedback tab would sit over a bottom sheet: hidden while it is open.
     if (sheet) launcher.classList.add('hidden');
     positionPop();
+    // On a phone the sheet covers the bottom of the screen: bring the spot above it.
+    if (sheet && anchorEl && anchorEl.isConnected) {
+      var ar = anchorEl.getBoundingClientRect(), free = window.innerHeight - pop.offsetHeight - 16;
+      if (ar.bottom > free) window.scrollBy(0, ar.bottom - free);
+      else if (ar.top < 72) window.scrollBy(0, ar.top - 72);
+    }
     var f = pop.querySelector('textarea') || pop.querySelector('h3');
     if (f) { if (f.tagName === 'H3') f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: !sheet }); }
     return pop;
