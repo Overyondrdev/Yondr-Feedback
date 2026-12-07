@@ -1951,6 +1951,9 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       el('span', { class: 'pill t', text: typeName(i.type) }), statusPill(i.status), el('span', { text: '#' + i.id + ' · ' + ago(i.created_at) }),
     ]));
     if (i.asset) wrap.appendChild(el('div', { class: 'about', style: 'margin-top:10px' }, [el('span', { text: 'About' }), el('b', { text: i.asset_label || i.asset, title: i.asset })]));
+    // A comment pinned to an asset: where it is, and a link that opens the asset with it highlighted.
+    if (i.anchor) wrap.appendChild(el('div', { class: 'about', style: 'margin-top:6px' }, [el('span', { text: 'Spot' }), el('b', { text: i.anchor_text || ('Page ' + (i.anchor.page || 1)) }),
+      /^https:\/\//.test(i.url || '') ? el('a', { class: 'linkish', href: withComment(i.url, i.id), html: 'Show on the asset ' + ICON.ext }) : null]));
     wrap.appendChild(el('p', { class: 'msg', text: i.message }));
     if (d.attachments.length) {
       var g = el('div', { class: 'gallery' });
@@ -1976,7 +1979,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       var mine = state.me && c.author_email === state.me.email;
       var ops = c.author_email === 'yondr-ops'; // automatic comments from Yondr Ops (auto-fix verified, reverted, rejected)
       thread.appendChild(el('div', { class: 'cmt' }, [
-        el('div', { class: 'who' }, [mine ? 'You' : ops ? 'Yondr Ops' : c.author_email.split('@')[0], !mine ? el('span', { class: 'team', text: ops ? 'Automatic' : 'Web team' }) : null, el('span', { text: ago(c.created_at) })]),
+        el('div', { class: 'who' }, [mine ? 'You' : ops ? 'Yondr Ops' : c.author_name || c.author_email.split('@')[0], !mine ? el('span', { class: 'team', text: ops ? 'Automatic' : c.kind === 'question' ? 'Question' : 'Web team' }) : null, el('span', { text: ago(c.created_at) })]),
         el('p', { text: c.body }),
       ]));
     });
@@ -1993,5 +1996,663 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     wrap.appendChild(thread);
     bodyEl.appendChild(wrap);
   }
+
+  // ------------------------------------------------------------ pinned comments (data-yfb-annotate)
+  // Owner's request, 7 Dec 2026: "I want to see the feedback on the flyer itself … the exact spot … the majority of
+  // interaction needs to be done on the asset itself." README "Comments pinned to an asset".
+  // A page opts in per element: data-yfb-annotate="<asset id>" (+ data-yfb-page, data-yfb-version,
+  // data-yfb-asset-label) on an image; data-yfb-comments="<asset id>" on an empty element for the list of comments.
+  // The widget then draws numbered pins (Shadow DOM layer over the page), offers "Comment on this" (click a spot or drag
+  // an area, or arrow keys + Enter), and opens each thread next to its pin (a bottom sheet on phones). The server decides
+  // who sees what (everyone's for the portal's admins and owners, otherwise own only); nothing is filtered here.
+  var ANN_STYLES = '\
+:host{all:initial}*{box-sizing:border-box}\
+.r{--g:#1c300b;--deep:#2a4216;--l:#daff6b;--ow:#f4f9d1;--ob:#1e1e1e;--paper:#fafbf7;--mist:#e7ecdf;--stone:#d3d6c8;--moss:#4f6b35;\
+ --sans:"YFB Inter Tight","Inter Tight",Arial,sans-serif;--serif:"YFB Fraunces",Fraunces,Georgia,serif;font:400 14px/1.5 var(--sans);color:var(--ob)}\
+button,textarea,select{font:inherit;color:inherit}button{cursor:pointer}\
+:focus-visible{outline:3px solid var(--g);outline-offset:2px}\
+.layer{position:absolute;pointer-events:none}\
+.pin{position:absolute;pointer-events:auto;transform:translate(-50%,-50%);min-width:28px;height:28px;padding:0 7px;border-radius:999px;border:2px solid var(--ow);\
+ background:var(--g);color:var(--l);font:700 13px/24px var(--sans);text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.35);transition:transform .2s cubic-bezier(.2,.7,.2,1)}\
+.pin:hover,.pin.hl{transform:translate(-50%,-50%) scale(1.15)}\
+.pin.hl{box-shadow:0 0 0 4px var(--l),0 0 0 6px var(--g),0 2px 10px rgba(0,0,0,.4);animation:pulse 1.2s 2}\
+.pin.done{background:var(--mist);color:var(--g);border-color:var(--g)}\
+.pin.old{border-style:dashed}\
+.pin:focus-visible{outline:3px solid var(--l);outline-offset:3px}\
+.area{position:absolute;border:2px dashed var(--g);background:rgba(218,255,107,.16);border-radius:4px;box-shadow:0 0 0 1px rgba(244,249,209,.8)}\
+.area.done{border-color:var(--moss);background:transparent}\
+.r.nopins .pin,.r.nopins .area{display:none}\
+.add{position:absolute;pointer-events:auto;top:8px;right:8px;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:999px;border:1.5px solid var(--stone);\
+ background:#fff;color:var(--g);font-weight:700;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.18)}\
+.add:hover{border-color:var(--g);background:var(--mist)}\
+.cap{position:absolute;inset:0;pointer-events:auto;cursor:crosshair;background:rgba(28,48,11,.06);outline:2px solid var(--g);outline-offset:-2px;touch-action:none}\
+.cap:focus-visible{outline:3px solid var(--g);outline-offset:-3px}\
+.cap .hint{position:absolute;left:8px;top:8px;right:8px;max-width:max-content;padding:6px 10px;border-radius:10px;background:var(--g);color:var(--ow);font-size:12.5px;font-weight:600;pointer-events:none}\
+.cap .cur{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;border:3px solid var(--g);background:rgba(218,255,107,.6);pointer-events:none}\
+.cap .sel{position:absolute;border:2px dashed var(--g);background:rgba(218,255,107,.25);pointer-events:none}\
+.pop{position:absolute;pointer-events:auto;width:340px;max-width:calc(100vw - 24px);max-height:min(560px,calc(100vh - 32px));overflow:auto;background:var(--paper);\
+ border:1px solid var(--stone);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.28);padding:14px 16px 16px;animation:rise .2s cubic-bezier(.2,.7,.2,1)}\
+.pop.sheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;max-height:72vh;border-radius:20px 20px 0 0;padding-bottom:20px}\
+.pop .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}\
+.pop h3{flex:1;margin:0;font:500 18px/1.25 var(--serif);color:var(--g)}\
+.x{display:grid;place-items:center;width:36px;height:36px;border-radius:999px;border:1.5px solid var(--stone);background:#fff;color:var(--g)}\
+.num{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:999px;background:var(--g);color:var(--l);font-weight:700;font-size:12px}\
+.num.gen{background:var(--mist);color:var(--g)}\
+.meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--moss)}\
+.where{font-size:12px;color:var(--moss);margin:4px 0 0}\
+.warn{margin:8px 0 0;padding:6px 10px;border-radius:10px;background:#fff2c7;color:#6b4e00;font-size:12.5px}\
+.msg{margin:8px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}\
+.pill{display:inline-flex;align-items:center;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--mist);color:var(--g)}\
+.pill.s-reviewing{background:#fff2c2;color:#6b5100}.pill.s-done{background:var(--g);color:var(--ow)}.pill.s-wont_do,.pill.s-rejected{background:#eee;color:#555}\
+.pill.q{background:#dce8ff;color:#1d3f8a}.pill.wait{background:#fff2c7;color:#6b4e00}\
+.cm{margin-top:12px;padding-top:10px;border-top:1px solid var(--mist)}\
+.cm .who{font-size:12.5px;font-weight:700;color:var(--g);display:flex;flex-wrap:wrap;gap:6px;align-items:center}\
+.cm .who span.t{font-weight:400;color:var(--moss)}\
+.cm p{margin:3px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}\
+label.lb{display:block;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--moss);margin:12px 0 6px}\
+textarea{display:block;width:100%;min-height:84px;resize:vertical;border:1.5px solid var(--stone);border-radius:10px;background:#fff;padding:9px 12px;font-size:15px;line-height:1.45}\
+textarea:focus{outline:0;border-color:var(--g);box-shadow:0 0 0 3px rgba(218,255,107,.7)}\
+select{min-height:36px;border:1.5px solid var(--stone);border-radius:10px;background:#fff;padding:0 10px}\
+.chips{display:flex;flex-wrap:wrap;gap:6px}\
+.chip{min-height:32px;border:1.5px solid var(--stone);background:#fff;border-radius:999px;padding:0 12px;font-size:13px;color:var(--g)}\
+.chip[aria-pressed=true]{background:var(--g);border-color:var(--g);color:var(--ow);font-weight:700}\
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px;align-items:center}\
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 14px;border-radius:999px;border:1.5px solid var(--stone);background:#fff;color:var(--g);font-weight:700;font-size:13.5px;white-space:nowrap}\
+.btn:hover{border-color:var(--g);background:var(--mist)}\
+.btn.pri{background:var(--g);border-color:var(--g);color:var(--ow)}.btn.pri:hover{background:var(--deep)}\
+.btn[disabled]{opacity:.45;cursor:not-allowed}\
+.btn[aria-pressed=true]{background:var(--g);border-color:var(--g);color:var(--ow)}\
+.seg{display:inline-flex;padding:3px;border-radius:999px;background:var(--mist);gap:2px}\
+.seg button{border:0;background:transparent;border-radius:999px;min-height:30px;padding:0 12px;font-size:12.5px;font-weight:700;color:var(--moss)}\
+.seg button[aria-pressed=true]{background:#fff;color:var(--g);box-shadow:0 1px 3px rgba(28,48,11,.18)}\
+.err{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:#fbe4df;color:#a3311f;font-size:13px}\
+.list{border:1px solid var(--mist);border-radius:16px;background:#fff;padding:16px}\
+.list h2{margin:0;font:500 22px/1.2 var(--serif);color:var(--g)}\
+.list .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}\
+.list .top .sp{flex:1}\
+.list .note{margin:4px 0 0;font-size:13px;color:var(--moss)}\
+.list ol{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:8px}\
+.ent{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;border:1px solid var(--mist);background:var(--paper);border-radius:12px;padding:10px 12px}\
+.ent:hover{border-color:var(--moss)}\
+.ent[aria-current=true]{border-color:var(--g);box-shadow:0 0 0 2px var(--l)}\
+.ent .tx{flex:1;min-width:0}\
+.ent .first{display:block;margin-top:2px;overflow-wrap:anywhere;color:var(--ob)}\
+.empty{margin:12px 0 0;padding:16px;border:2px dashed var(--stone);border-radius:16px;color:var(--moss);text-align:center}\
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}\
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}\
+@keyframes pulse{50%{box-shadow:0 0 0 9px rgba(218,255,107,.55),0 0 0 11px var(--g)}}\
+@media (max-width:480px){.list{padding:12px}.list h2{font-size:20px}}\
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}';
+
+  var ANN = { data: {}, surfaces: [], hidden: !!store.get('pins-hidden', false), filter: {}, capture: null, pop: null, deep: null, lists: [] };
+  try { var dq = new URLSearchParams(location.search).get('comment'); if (/^\d{1,9}$/.test(dq || '')) ANN.deep = +dq; } catch (e) { /* old browsers */ }
+  var pinHost = null, pinRoot = null, annLive = null;
+  var CLOSED_ST = ['done', 'wont_do', 'later', 'rejected', 'already_fixed'];
+  var REJECTS = [['not_an_issue', 'Not an issue'], ['duplicate', 'Duplicate'], ['cant_reproduce', 'Can’t reproduce'], ['spam', 'Spam'], ['other', 'Other']];
+  var phone = function () { return window.innerWidth <= 640; };
+  function pct(n) { return Math.round(n * 100) + '%'; }
+  function firstWords(t, n) { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; }
+  function shortWhere(i) {
+    if (!i.anchor) return 'General (no exact spot)';
+    var t = i.anchor_text || ('Page ' + (i.anchor.page || 1));
+    return t.replace(/ \([^)]*\)$/, '');
+  }
+
+  function ensureHost() {
+    if (pinHost) return;
+    pinHost = el('div', { id: 'yondr-feedback-pins', 'data-html2canvas-ignore': '' });
+    pinHost.style.cssText = 'position:absolute;left:0;top:0;width:0;height:0;z-index:30';
+    document.body.appendChild(pinHost);
+    var sr = pinHost.attachShadow({ mode: 'open' });
+    sr.appendChild(el('style', { text: ANN_STYLES }));
+    pinRoot = el('div', { class: 'r' + (ANN.hidden ? ' nopins' : '') });
+    annLive = el('div', { class: 'sr', role: 'status', 'aria-live': 'polite' });
+    pinRoot.appendChild(annLive);
+    sr.appendChild(pinRoot);
+    pinRoot.addEventListener('keydown', function (e) { if (e.key === 'Escape') { if (ANN.capture) stopCapture(true); else if (ANN.pop) closePop(true); } });
+  }
+  function say(t) { if (annLive) { annLive.textContent = ''; setTimeout(function () { annLive.textContent = t; }, 30); } }
+
+  // Surfaces and lists the page marked. Re-scanned when the page changes (single-page apps).
+  function scanAnnotations() {
+    var els = Array.prototype.slice.call(document.querySelectorAll('[data-yfb-annotate]'));
+    var fresh = {};
+    var lists = Array.prototype.slice.call(document.querySelectorAll('[data-yfb-comments]'));
+    if (!els.length && !lists.length && !ANN.surfaces.length && !ANN.lists.length) return;
+    ensureHost();
+    // Surfaces that left the page lose their layer.
+    ANN.surfaces = ANN.surfaces.filter(function (s) { if (s.el.isConnected && s.el.hasAttribute('data-yfb-annotate')) return true; s.layer.remove(); if (s.ro) s.ro.disconnect(); return false; });
+    els.forEach(function (node) {
+      if (ANN.surfaces.some(function (s) { return s.el === node; })) return;
+      var asset = cleanText(node.getAttribute('data-yfb-annotate'));
+      if (!asset) return;
+      var page = parseInt(node.getAttribute('data-yfb-page') || '1', 10) || 1;
+      var s = { el: node, asset: asset, page: page, version: cleanText(node.getAttribute('data-yfb-version')),
+        label: cleanText(node.getAttribute('data-yfb-surface-label')) || 'Page ' + page,
+        assetLabel: cleanText(node.getAttribute('data-yfb-asset-label')), layer: el('div', { class: 'layer' }) };
+      s.add = el('button', { class: 'add', type: 'button', 'aria-label': 'Comment on ' + s.label.toLowerCase() + ' of ' + (s.assetLabel || 'this asset'),
+        html: ICON.chat.replace('width="20" height="20"', 'width="16" height="16"') + '<span>Comment</span>', onclick: function () { startCapture(s.asset, s); } });
+      s.layer.appendChild(s.add);
+      pinRoot.appendChild(s.layer);
+      if (window.ResizeObserver) { s.ro = new ResizeObserver(queuePlace); s.ro.observe(node); }
+      node.addEventListener('load', queuePlace);
+      ANN.surfaces.push(s);
+    });
+    ANN.lists = ANN.lists.filter(function (l) { return l.el.isConnected; });
+    lists.forEach(function (node) {
+      if (ANN.lists.some(function (l) { return l.el === node; })) return;
+      var asset = cleanText(node.getAttribute('data-yfb-comments'));
+      if (!asset) return;
+      node.textContent = '';
+      var host = el('div');
+      node.appendChild(host);
+      var sr = host.attachShadow({ mode: 'open' });
+      sr.appendChild(el('style', { text: ANN_STYLES }));
+      var box = el('div', { class: 'r' });
+      sr.appendChild(box);
+      node.setAttribute('data-yfb-ready', '');
+      ANN.lists.push({ el: node, asset: asset, box: box });
+      fresh[asset] = 1; // a page shown again (single-page apps) gets the latest comments
+    });
+    var assets = {};
+    Object.keys(fresh).forEach(function (a) { if (ANN.data[a] && ANN.data[a].state !== 'loading') loadAnnotations(a); });
+    ANN.surfaces.forEach(function (s) { assets[s.asset] = 1; });
+    ANN.lists.forEach(function (l) { assets[l.asset] = 1; });
+    Object.keys(assets).forEach(function (a) { if (!ANN.data[a]) loadAnnotations(a); });
+    drawAll();
+    // The page moved on (single-page apps): a thread or composer whose spot is gone closes.
+    if (ANN.pop && ANN.pop.anchorEl && !ANN.pop.anchorEl.isConnected && !ANN.pop.composer) closePop(false);
+  }
+
+  function loadAnnotations(asset) {
+    var prev = ANN.data[asset];
+    ANN.data[asset] = { state: prev && prev.items ? 'ok' : 'loading', items: prev ? prev.items : null, scope: prev ? prev.scope : null, can_manage: prev ? prev.can_manage : false };
+    drawAll();
+    // A GET: api() tries it three times on a network error or a 5xx.
+    return api('annotations?project=' + encodeURIComponent(PROJECT) + '&asset=' + encodeURIComponent(asset)).then(function (d) {
+      var n = 0;
+      d.items.forEach(function (i) { i.n = ++n; });
+      ANN.data[asset] = { state: 'ok', items: d.items, scope: d.scope, can_manage: !!d.can_manage, via: d.via };
+      if (!(asset in ANN.filter)) ANN.filter[asset] = d.can_manage ? 'open' : 'all';
+      drawAll();
+      if (ANN.deep) {
+        var hit = d.items.filter(function (i) { return i.id === ANN.deep; })[0];
+        if (hit) { ANN.deep = null; setTimeout(function () { select(hit, true); }, 60); }
+      }
+    }).catch(function (e) {
+      ANN.data[asset] = { state: 'error', error: e.message, items: prev && prev.items, scope: prev && prev.scope, can_manage: prev && prev.can_manage };
+      drawAll();
+    });
+  }
+  function itemsShown(asset) {
+    var d = ANN.data[asset];
+    if (!d || !d.items) return [];
+    var f = ANN.filter[asset] || 'all';
+    return d.items.filter(function (i) { return f === 'all' || (f === 'open' ? i.open : !i.open); });
+  }
+  function findItem(id) {
+    for (var a in ANN.data) { var it = (ANN.data[a].items || []).filter(function (i) { return i.id === id; })[0]; if (it) return it; }
+    return null;
+  }
+
+  // ---- pins
+  function drawAll() { drawPins(); ANN.lists.forEach(drawList); place(); }
+  function drawPins() {
+    if (!pinRoot) return;
+    pinRoot.classList.toggle('nopins', ANN.hidden);
+    ANN.surfaces.forEach(function (s) {
+      Array.prototype.slice.call(s.layer.querySelectorAll('.pin,.area')).forEach(function (p) { p.remove(); });
+      itemsShown(s.asset).forEach(function (i) {
+        var a = i.anchor;
+        if (!a || a.surface !== s.asset || (a.page || 1) !== s.page) return;
+        var old = !!(a.version && s.version && a.version !== s.version);
+        if (a.w && a.h) {
+          var ar = el('div', { class: 'area' + (i.open ? '' : ' done'), 'aria-hidden': 'true' });
+          ar.style.left = pct(a.x); ar.style.top = pct(a.y); ar.style.width = pct(a.w); ar.style.height = pct(a.h);
+          s.layer.insertBefore(ar, s.add);
+        }
+        var label = 'Comment ' + i.n + ' by ' + (i.author_name || 'a colleague') + ': ' + firstWords(i.message, 60) + (i.open ? '' : ' (done)') + (old ? ' (on an earlier version)' : '');
+        var pin = el('button', { class: 'pin' + (i.open ? '' : ' done') + (old ? ' old' : ''), type: 'button', 'data-id': i.id, 'aria-label': label, title: label, text: String(i.n),
+          onclick: function () { openThread(i, pin); } });
+        pin.style.left = pct(a.w ? a.x + a.w / 2 : a.x); pin.style.top = pct(a.h ? a.y + a.h / 2 : a.y);
+        s.layer.insertBefore(pin, s.add);
+      });
+    });
+    // An open thread follows its (redrawn) pin.
+    if (ANN.pop && ANN.pop.itemId) {
+      var np = pinOf(ANN.pop.itemId);
+      if (np) { ANN.pop.anchorEl = np; ANN.pop.back = np; if (ANN.pop.hl) np.classList.add('hl'); }
+    }
+  }
+  var placeQueued = false;
+  function queuePlace() { if (placeQueued) return; placeQueued = true; requestAnimationFrame(function () { placeQueued = false; place(); }); }
+  function place() {
+    if (!pinHost) return;
+    var o = pinHost.getBoundingClientRect();
+    ANN.surfaces.forEach(function (s) {
+      var r = s.el.getBoundingClientRect();
+      var show = r.width > 8 && r.height > 8;
+      s.layer.style.display = show ? '' : 'none';
+      if (!show) return;
+      s.layer.style.left = (r.left - o.left) + 'px'; s.layer.style.top = (r.top - o.top) + 'px';
+      s.layer.style.width = r.width + 'px'; s.layer.style.height = r.height + 'px';
+      // The Comment button only where there is room for it.
+      s.add.style.display = r.width >= 160 && r.height >= 90 && !ANN.capture ? '' : 'none';
+    });
+    if (ANN.pop && !ANN.pop.sheet) positionPop();
+  }
+  window.addEventListener('resize', queuePlace);
+  window.addEventListener('scroll', queuePlace, true);
+  window.addEventListener('load', queuePlace);
+
+  function pinOf(id) { return pinRoot && pinRoot.querySelector('.pin[data-id="' + id + '"]'); }
+  function surfaceOf(i) {
+    return i && i.anchor && ANN.surfaces.filter(function (s) { return s.asset === i.anchor.surface && s.page === (i.anchor.page || 1); })[0];
+  }
+  function highlight(id) {
+    Array.prototype.slice.call(pinRoot.querySelectorAll('.pin.hl')).forEach(function (p) { p.classList.remove('hl'); });
+    var p = pinOf(id);
+    if (p) p.classList.add('hl');
+    ANN.lists.forEach(function (l) { Array.prototype.slice.call(l.box.querySelectorAll('.ent')).forEach(function (b) { b.setAttribute('aria-current', b.getAttribute('data-id') === String(id) ? 'true' : 'false'); }); });
+  }
+  // From the list or a ?comment= link: show the pin (scrolling the page to it), highlight it and open its thread.
+  function select(i, fromLink) {
+    var s = surfaceOf(i);
+    if (ANN.hidden && s) setHidden(false);
+    if (((ANN.filter[i.asset] === 'open' && !i.open) || (ANN.filter[i.asset] === 'done' && i.open))) { ANN.filter[i.asset] = 'all'; drawAll(); }
+    if (s) {
+      var r = s.el.getBoundingClientRect();
+      var y = r.top + r.height * (i.anchor.y || 0);
+      if (y < 80 || y > window.innerHeight - 80) window.scrollTo({ top: window.scrollY + y - window.innerHeight / 3, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    setTimeout(function () {
+      place();
+      highlight(i.id);
+      openThread(i, pinOf(i.id) || null, fromLink);
+    }, s ? 350 : 0);
+  }
+  function setHidden(h) {
+    ANN.hidden = h; store.set('pins-hidden', h);
+    if (h && ANN.pop && ANN.pop.anchorEl && ANN.pop.anchorEl.classList.contains('pin')) closePop(false);
+    drawAll();
+    say(h ? 'Pins hidden' : 'Pins shown');
+  }
+
+  // ---- "Comment on this": click a spot or drag an area (or arrow keys + Enter)
+  function startCapture(asset, first) {
+    closePop(false);
+    if (ANN.capture) stopCapture(false);
+    var targets = ANN.surfaces.filter(function (s) { return s.asset === asset && s.layer.style.display !== 'none'; });
+    if (!targets.length) { openWith({ asset: asset }); return; }
+    ANN.capture = { asset: asset, caps: [] };
+    targets.forEach(function (s) {
+      var cur = { x: 0.5, y: 0.5 }, start = null, selBox = null, moved = false;
+      var cursor = el('div', { class: 'cur' });
+      cursor.style.display = 'none';
+      var cap = el('div', { class: 'cap', tabindex: '0', role: 'button',
+        'aria-label': s.label + ': choose the spot. Click it or drag over an area, or use the arrow keys and press Enter. Escape cancels.' }, [
+        el('div', { class: 'hint', text: phone() ? 'Tap the spot, or drag over an area' : 'Click the spot, or drag over an area · Esc cancels' }), cursor]);
+      function rel(e) { var r = cap.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)), r: r }; }
+      cap.addEventListener('pointerdown', function (e) { e.preventDefault(); start = rel(e); moved = false; try { cap.setPointerCapture(e.pointerId); } catch (x) { /* ignore */ } });
+      cap.addEventListener('pointermove', function (e) {
+        if (!start) return;
+        var p = rel(e);
+        if (!moved && Math.abs(p.x - start.x) * p.r.width < 6 && Math.abs(p.y - start.y) * p.r.height < 6) return;
+        moved = true;
+        if (!selBox) { selBox = el('div', { class: 'sel' }); cap.appendChild(selBox); }
+        selBox.style.left = pct(Math.min(p.x, start.x)); selBox.style.top = pct(Math.min(p.y, start.y));
+        selBox.style.width = (Math.abs(p.x - start.x) * 100) + '%'; selBox.style.height = (Math.abs(p.y - start.y) * 100) + '%';
+      });
+      cap.addEventListener('pointerup', function (e) {
+        if (!start) return;
+        var p = rel(e), a = start; start = null;
+        if (moved) {
+          var x = Math.min(p.x, a.x), y = Math.min(p.y, a.y), w = Math.abs(p.x - a.x), h = Math.abs(p.y - a.y);
+          picked(s, { x: x, y: y, w: w, h: h });
+        } else picked(s, { x: a.x, y: a.y });
+      });
+      cap.addEventListener('keydown', function (e) {
+        var step = e.shiftKey ? 0.01 : 0.05, k = e.key;
+        if (k === 'Enter' || k === ' ') { e.preventDefault(); picked(s, { x: cur.x, y: cur.y }); return; }
+        var d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[k];
+        if (!d) return;
+        e.preventDefault();
+        cur.x = Math.min(1, Math.max(0, cur.x + d[0])); cur.y = Math.min(1, Math.max(0, cur.y + d[1]));
+        cursor.style.display = ''; cursor.style.left = pct(cur.x); cursor.style.top = pct(cur.y);
+        say(pct(cur.x) + ' across, ' + pct(cur.y) + ' down');
+      });
+      cap.addEventListener('focus', function () { cursor.style.display = ''; cursor.style.left = pct(cur.x); cursor.style.top = pct(cur.y); });
+      s.layer.appendChild(cap);
+      ANN.capture.caps.push(cap);
+    });
+    place();
+    var f = (first && targets.indexOf(first) > -1 ? ANN.capture.caps[targets.indexOf(first)] : ANN.capture.caps[0]);
+    f.focus({ preventScroll: true });
+    say('Choose the spot: click it, or use the arrow keys and press Enter. Escape cancels.');
+    ANN.lists.forEach(drawList);
+  }
+  function stopCapture(focusBack) {
+    if (!ANN.capture) return;
+    var asset = ANN.capture.asset;
+    ANN.capture.caps.forEach(function (c) { c.remove(); });
+    ANN.capture = null;
+    place();
+    ANN.lists.forEach(drawList);
+    if (focusBack) {
+      var b = ANN.lists.filter(function (x) { return x.asset === asset; }).map(function (x) { return x.box.querySelector('[data-add]'); })
+        .filter(function (x) { return x && x.getClientRects().length; })[0];
+      if (b) b.focus();
+    }
+  }
+  function picked(s, spot) {
+    stopCapture(false);
+    var r = s.el.getBoundingClientRect();
+    var anchor = { surface: s.asset, page: s.page, x: +spot.x.toFixed(4), y: +spot.y.toFixed(4), label: s.label };
+    if (spot.w > 0.01 && spot.h > 0.01) { anchor.w = +spot.w.toFixed(4); anchor.h = +spot.h.toFixed(4); }
+    if (s.version) anchor.version = s.version;
+    if (r.height) anchor.ar = +(r.width / r.height).toFixed(3);
+    // A temporary marker where the comment will go.
+    var tmp = el('div', { class: 'pin', 'aria-hidden': 'true', text: '+' });
+    tmp.style.left = pct(anchor.w ? anchor.x + anchor.w / 2 : anchor.x); tmp.style.top = pct(anchor.h ? anchor.y + anchor.h / 2 : anchor.y);
+    s.layer.appendChild(tmp);
+    var tmpArea = null;
+    if (anchor.w) { tmpArea = el('div', { class: 'area', 'aria-hidden': 'true' }); tmpArea.style.left = pct(anchor.x); tmpArea.style.top = pct(anchor.y); tmpArea.style.width = pct(anchor.w); tmpArea.style.height = pct(anchor.h); s.layer.appendChild(tmpArea); }
+    composer(s, anchor, tmp, function () { tmp.remove(); if (tmpArea) tmpArea.remove(); });
+  }
+
+  // ---- popovers (composer and thread): next to the pin; a bottom sheet on phones
+  function openPop(anchorEl, build, onClose) {
+    closePop(false);
+    var sheet = phone();
+    var pop = el('div', { class: 'pop' + (sheet ? ' sheet' : ''), role: 'dialog', 'aria-modal': 'false' });
+    ANN.pop = { el: pop, anchorEl: anchorEl, sheet: sheet, onClose: onClose, back: anchorEl };
+    build(pop);
+    pinRoot.appendChild(pop);
+    // The feedback tab would sit over a bottom sheet: hidden while it is open.
+    if (sheet) launcher.classList.add('hidden');
+    positionPop();
+    var f = pop.querySelector('textarea') || pop.querySelector('h3');
+    if (f) { if (f.tagName === 'H3') f.setAttribute('tabindex', '-1'); f.focus({ preventScroll: !sheet }); }
+    return pop;
+  }
+  function positionPop() {
+    var p = ANN.pop;
+    if (!p || p.sheet || !pinHost) return;
+    var o = pinHost.getBoundingClientRect();
+    var a = p.anchorEl && p.anchorEl.isConnected ? p.anchorEl.getBoundingClientRect() : null;
+    var w = p.el.offsetWidth, h = p.el.offsetHeight, vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    var left, top;
+    if (a) {
+      left = a.right + 12;
+      if (left + w > vw - 56) left = a.left - 12 - w; // keep clear of the feedback tab on the right
+      if (left < 8) left = Math.max(8, Math.min(vw - w - 8, a.left + a.width / 2 - w / 2));
+      top = left === a.right + 12 || left === a.left - 12 - w ? a.top - 12 : a.bottom + 10;
+      top = Math.max(8, Math.min(top, vh - h - 8));
+    } else { left = Math.max(8, (vw - w) / 2); top = Math.max(8, (vh - h) / 2); }
+    p.el.style.left = (left - o.left) + 'px'; p.el.style.top = (top - o.top) + 'px';
+  }
+  function closePop(focusBack) {
+    var p = ANN.pop;
+    if (!p) return;
+    ANN.pop = null;
+    p.el.remove();
+    if (p.sheet && !state.open && !state.hidden) launcher.classList.remove('hidden');
+    if (p.onClose) p.onClose();
+    if (focusBack && p.back && p.back.isConnected && p.back.focus) p.back.focus();
+  }
+  document.addEventListener('pointerdown', function (e) {
+    if (!ANN.pop || !pinHost) return;
+    var path = e.composedPath ? e.composedPath() : [];
+    if (path.indexOf(ANN.pop.el) > -1 || path.indexOf(ANN.pop.anchorEl) > -1) return;
+    if (ANN.lists.some(function (l) { return path.indexOf(l.el) > -1; })) return;
+    if (ANN.pop.composer) return; // a draft is never thrown away by a stray click
+    closePop(false);
+  }, true);
+
+  function composer(s, anchor, tmp, cleanup) {
+    var type = TYPES.some(function (t) { return t[0] === 'design'; }) ? 'design' : TYPES[0][0];
+    var ta, post, errBox;
+    openPop(tmp, function (pop) {
+      var chips = el('div', { class: 'chips', role: 'group', 'aria-label': 'Type' });
+      function drawChips() {
+        chips.innerHTML = '';
+        TYPES.forEach(function (t) {
+          chips.appendChild(el('button', { class: 'chip', type: 'button', 'aria-pressed': t[0] === type ? 'true' : 'false', text: t[1], title: t[2], onclick: function () { type = t[0]; drawChips(); } }));
+        });
+      }
+      drawChips();
+      ta = el('textarea', { id: 'yfb-ann-msg', placeholder: PLACEHOLDER[type] || 'What should change here?', maxlength: '10000' });
+      errBox = el('div', { class: 'err', role: 'alert' }); errBox.hidden = true;
+      post = el('button', { class: 'btn pri', type: 'button', text: 'Post comment', onclick: submit });
+      pop.appendChild(el('div', { class: 'hd' }, [el('h3', { text: 'New comment' }), el('button', { class: 'x', type: 'button', 'aria-label': 'Cancel', html: ICON.close, onclick: function () { closePop(true); } })]));
+      pop.appendChild(el('p', { class: 'where', text: (s.assetLabel ? s.assetLabel + ' · ' : '') + describe(anchor) }));
+      pop.appendChild(el('span', { class: 'lb', text: 'Type' }));
+      pop.appendChild(chips);
+      pop.appendChild(el('label', { class: 'lb', for: 'yfb-ann-msg', text: 'Your comment' }));
+      pop.appendChild(ta);
+      pop.appendChild(errBox);
+      pop.appendChild(el('div', { class: 'acts' }, [post, el('button', { class: 'btn', type: 'button', text: 'Cancel', onclick: function () { closePop(true); } })]));
+      ta.addEventListener('keydown', function (e) { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') submit(); });
+    }, cleanup);
+    if (ANN.pop) { ANN.pop.composer = true; ANN.pop.back = s.add; }
+    function submit() {
+      var msg = ta.value.trim();
+      if (!msg || post.disabled) { if (!msg) ta.focus(); return; }
+      post.disabled = true; post.textContent = 'Posting…'; errBox.hidden = true;
+      // A change: sent once, never retried (a retry could post it twice).
+      api('feedback', { method: 'POST', body: {
+        type: type, priority: 'normal', message: msg, project: PROJECT, asset: s.asset, assetLabel: s.assetLabel,
+        url: withComment(pageUrl(), null), path: pagePath(), pageTitle: pageTitle(), topic: TOPICS ? (routeInfo().topic || null) : undefined,
+        context: { viewport: { w: window.innerWidth, h: window.innerHeight, dpr: window.devicePixelRatio || 1 }, userAgent: navigator.userAgent, language: navigator.language },
+        anchor: anchor, screenshots: [],
+      } }).then(function (d) {
+        ANN.pop.composer = false;
+        closePop(false);
+        toast('Comment pinned');
+        refreshMine();
+        return loadAnnotations(s.asset).then(function () { highlight(d.id); var p = pinOf(d.id); if (p) p.focus({ preventScroll: true }); say('Comment pinned'); });
+      }).catch(function (e) {
+        post.disabled = false; post.textContent = 'Post comment';
+        errBox.hidden = false; errBox.textContent = (e.message || 'Your comment wasn’t posted.') + ' Your text is still here: try again.';
+      });
+    }
+  }
+  /** The URL with ?comment=<id> set (or removed for null). */
+  function withComment(url, id) {
+    try { var u = new URL(url); u.hash = ''; if (id == null) u.searchParams.delete('comment'); else u.searchParams.set('comment', String(id)); return u.toString(); } catch (e) { return url; }
+  }
+  function describe(a) {
+    var cx = a.w ? a.x + a.w / 2 : a.x, cy = a.h ? a.y + a.h / 2 : a.y;
+    var v = cy < 1 / 3 ? 'top' : cy < 2 / 3 ? 'middle' : 'bottom', h = cx < 1 / 3 ? 'left' : cx < 2 / 3 ? 'centre' : 'right';
+    var reg = v === 'middle' && h === 'centre' ? 'centre' : v + '-' + h;
+    return (a.label || 'Page ' + (a.page || 1)) + ', ' + (a.w ? 'area at ' : '') + reg;
+  }
+
+  function openThread(i, pinEl, fromLink) {
+    highlight(i.id);
+    // A general comment opens next to its entry in the list that is on screen (a page may have one per layout).
+    var anchorEl = pinEl || ANN.lists.map(function (l) { return l.box.querySelector('.ent[data-id="' + i.id + '"]'); })
+      .filter(function (b) { return b && b.getClientRects().length; })[0] || null;
+    var body;
+    openPop(anchorEl, function (pop) {
+      pop.setAttribute('aria-labelledby', 'yfb-th-' + i.id);
+      pop.appendChild(el('div', { class: 'hd' }, [
+        el('span', { class: 'num' + (i.anchor ? '' : ' gen'), 'aria-hidden': 'true', text: i.anchor ? String(i.n) : 'G' }),
+        el('h3', { id: 'yfb-th-' + i.id, text: 'Comment ' + i.n }),
+        el('button', { class: 'x', type: 'button', 'aria-label': 'Close', html: ICON.close, onclick: function () { closePop(true); } })]));
+      body = el('div', {}, [el('p', { class: 'note', text: 'Loading\u2026' })]);
+      pop.appendChild(body);
+    }, function () { highlight(null); });
+    if (ANN.pop) { ANN.pop.itemId = i.id; ANN.pop.hl = true; }
+    loadThread(i, body);
+  }
+  function loadThread(i, body) {
+    return api('feedback/' + i.id).then(function (d) { renderThread(i, d, body); }).catch(function (e) {
+      body.innerHTML = '';
+      body.appendChild(el('p', { class: 'err', text: 'This comment couldn’t be loaded. ' + (e.message || '') }));
+      body.appendChild(el('div', { class: 'acts' }, [el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: function () { loadThread(i, body); } })]));
+    });
+  }
+  function renderThread(i, d, body) {
+    var it = d.item, acc = d.access || { via: it.mine ? 'own' : 'admin', can_status: !it.mine };
+    var owner = state.me && state.me.role === 'owner';
+    body.innerHTML = '';
+    var s = surfaceOf(i);
+    body.appendChild(el('div', { class: 'meta' }, [el('b', { text: it.author_name || 'A colleague' }), el('span', { text: '· ' + ago(it.created_at) + ' ·' }),
+      el('span', { class: 'pill', text: typeName(it.type) }), el('span', { class: 'pill s-' + it.status, text: STATUS[it.status] || it.status })]));
+    body.appendChild(el('p', { class: 'where', text: it.anchor ? (it.anchor_text || describe(it.anchor)) : 'General comment (no exact spot)' }));
+    if (it.anchor && it.anchor.version && s && s.version && it.anchor.version !== s.version)
+      body.appendChild(el('p', { class: 'warn', text: 'Left on an earlier version of this asset: the spot may have moved.' }));
+    body.appendChild(el('p', { class: 'msg', text: it.message }));
+    d.comments.forEach(function (c) {
+      body.appendChild(el('div', { class: 'cm' }, [
+        el('div', { class: 'who' }, [c.author_name || (c.author_email === 'yondr-ops' ? 'Yondr Ops' : 'The team'), c.kind === 'question' ? el('span', { class: 'pill q', text: 'Question' }) : null, el('span', { class: 't', text: ago(c.created_at) })]),
+        el('p', { text: c.body })]));
+    });
+    var lastQ = d.comments.length && d.comments[d.comments.length - 1];
+    var waiting = it.mine && lastQ && lastQ.kind === 'question' && lastQ.author_name !== 'You';
+    if (waiting) body.appendChild(el('p', { class: 'warn', text: 'There’s a question for you: answer it below.' }));
+    // Reply, or (anyone but the author) ask a follow-up question.
+    var asking = false;
+    var seg = null;
+    if (!it.mine) {
+      seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Send as' });
+      var drawSeg = function () {
+        seg.innerHTML = '';
+        [[false, 'Reply'], [true, 'Ask a question']].forEach(function (o) {
+          seg.appendChild(el('button', { type: 'button', 'aria-pressed': asking === o[0] ? 'true' : 'false', text: o[1], onclick: function () { asking = o[0]; drawSeg(); ta.placeholder = asking ? 'What do you need to know?' : 'Reply…'; } }));
+        });
+      };
+      drawSeg();
+    }
+    var ta = el('textarea', { id: 'yfb-th-r-' + it.id, placeholder: it.mine ? (waiting ? 'Your answer…' : 'Add to your comment…') : 'Reply…' });
+    var errBox = el('div', { class: 'err', role: 'alert' }); errBox.hidden = true;
+    var send = el('button', { class: 'btn pri', type: 'button', text: it.mine && waiting ? 'Send answer' : 'Send', onclick: function () {
+      var v = ta.value.trim();
+      if (!v || send.disabled) return;
+      send.disabled = true; errBox.hidden = true;
+      api('feedback/' + it.id + '/comments', { method: 'POST', body: { body: v, kind: asking ? 'question' : undefined } }).then(function (nd) {
+        renderThread(i, nd, body); say(asking ? 'Question sent' : 'Reply sent'); loadAnnotations(i.asset);
+      }).catch(function (e) { send.disabled = false; errBox.hidden = false; errBox.textContent = (e.message || 'Not sent.') + ' Your text is still here.'; });
+    } });
+    ta.addEventListener('keydown', function (e) { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send.click(); });
+    body.appendChild(el('label', { class: 'lb', for: 'yfb-th-r-' + it.id, text: it.mine ? (waiting ? 'Your answer' : 'Reply') : 'Reply or ask' }));
+    if (seg) body.appendChild(seg);
+    body.appendChild(ta);
+    body.appendChild(errBox);
+    var acts = el('div', { class: 'acts' }, [send]);
+    function change(path, payload, done) {
+      Array.prototype.slice.call(acts.querySelectorAll('button')).forEach(function (b) { b.disabled = true; });
+      return api(path, { method: path.indexOf('decision') > -1 ? 'POST' : 'PATCH', body: payload }).then(function (nd) {
+        renderThread(i, nd, body); say(done); loadAnnotations(i.asset);
+        if (nd.item && nd.item.implement && nd.item.implement.state === 'questions') toast('Yondr Ops has a few questions first: answer them in the dashboard.');
+      }).catch(function (e) { toast(e.message); renderThread(i, d, body); });
+    }
+    if (acc.can_status && !owner) {
+      if (CLOSED_ST.indexOf(it.status) < 0) acts.appendChild(el('button', { class: 'btn', type: 'button', text: 'Mark done', onclick: function () { change('feedback/' + it.id, { status: 'done' }, 'Marked done'); } }));
+      else if (it.status === 'done') acts.appendChild(el('button', { class: 'btn', type: 'button', text: 'Reopen', onclick: function () { change('feedback/' + it.id, { status: 'reviewing' }, 'Reopened'); } }));
+    }
+    body.appendChild(acts);
+    // Owners keep their decisions (Implement, Later, Deny, Reject) right here on the asset.
+    if (owner) {
+      var waitingDecision = ['new', 'reviewing', 'agreed', 'planned'].indexOf(it.status) > -1;
+      var dec = el('div', { class: 'acts', role: 'group', 'aria-label': 'Owner decision' });
+      if (waitingDecision) {
+        var cat = el('select', { 'aria-label': 'Why reject it?' }, REJECTS.map(function (r) { return el('option', { value: r[0], text: r[1] }); }));
+        dec.appendChild(el('button', { class: 'btn pri', type: 'button', text: 'Implement', onclick: function () { change('feedback/' + it.id + '/decision', { action: 'implement' }, 'Implement started'); } }));
+        dec.appendChild(el('button', { class: 'btn', type: 'button', text: 'Later', onclick: function () { change('feedback/' + it.id + '/decision', { action: 'later' }, 'Parked for later'); } }));
+        dec.appendChild(el('button', { class: 'btn', type: 'button', text: 'Deny', onclick: function () { change('feedback/' + it.id + '/decision', { action: 'deny', reason: ta.value.trim() || undefined }, 'Denied'); } }));
+        dec.appendChild(el('button', { class: 'btn', type: 'button', text: 'Reject', onclick: function () { change('feedback/' + it.id + '/decision', { action: 'reject', category: cat.value }, 'Rejected'); } }));
+        dec.appendChild(cat);
+      } else if (['later', 'wont_do', 'rejected', 'already_fixed'].indexOf(it.status) > -1) {
+        dec.appendChild(el('button', { class: 'btn', type: 'button', text: 'Reopen', onclick: function () { change('feedback/' + it.id + '/decision', { action: 'reopen' }, 'Reopened'); } }));
+      } else if (it.status === 'done') {
+        dec.appendChild(el('button', { class: 'btn', type: 'button', text: 'Reopen', onclick: function () { change('feedback/' + it.id, { status: 'reviewing' }, 'Reopened'); } }));
+      }
+      if (dec.childNodes.length) { body.appendChild(el('span', { class: 'lb', text: 'Owner decision' })); body.appendChild(dec); }
+    }
+    if (acc.via === 'admin') body.appendChild(el('p', { class: 'where' }, [el('a', { href: BASE + '/admin#item-' + it.id, target: '_blank', rel: 'noopener', text: 'Open in the feedback dashboard' })]));
+    positionPop();
+  }
+
+  // ---- the list beside the asset (keyboard path to every pin)
+  function drawList(l) {
+    var box = l.box, d = ANN.data[l.asset];
+    box.innerHTML = '';
+    var wrap = el('section', { class: 'list', 'aria-labelledby': 'yfb-cl-h' });
+    var all = d && d.items ? d.items : [];
+    var shown = itemsShown(l.asset);
+    var hasSurface = ANN.surfaces.some(function (s) { return s.asset === l.asset; });
+    var top = el('div', { class: 'top' }, [el('h2', { id: 'yfb-cl-h', text: 'Comments' + (all.length ? ' (' + all.length + ')' : '') }), el('span', { class: 'sp' })]);
+    if (hasSurface) {
+      top.appendChild(el('button', { class: 'btn pri', type: 'button', 'data-add': '', 'aria-pressed': ANN.capture && ANN.capture.asset === l.asset ? 'true' : 'false',
+        text: ANN.capture && ANN.capture.asset === l.asset ? 'Cancel' : 'Comment on this',
+        onclick: function () { if (ANN.capture) stopCapture(true); else startCapture(l.asset); } }));
+      top.appendChild(el('button', { class: 'btn', type: 'button', 'aria-pressed': ANN.hidden ? 'true' : 'false', text: ANN.hidden ? 'Show pins' : 'Hide pins', onclick: function () { setHidden(!ANN.hidden); } }));
+    }
+    top.appendChild(el('button', { class: 'btn', type: 'button', text: 'General comment', title: 'A comment about the whole asset, not one spot',
+      onclick: function () { var s = ANN.surfaces.filter(function (x) { return x.asset === l.asset; })[0]; openWith({ asset: l.asset, assetLabel: s && s.assetLabel }); } }));
+    wrap.appendChild(top);
+    if (!d || d.state === 'loading' && !d.items) {
+      wrap.appendChild(el('p', { class: 'note', text: 'Loading comments…' }));
+    } else if (d.state === 'error' && !d.items) {
+      wrap.appendChild(el('p', { class: 'err', role: 'alert', text: 'Comments couldn’t be loaded. Try again.' }));
+      wrap.appendChild(el('div', { class: 'acts' }, [el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: function () { loadAnnotations(l.asset); } })]));
+    } else {
+      wrap.appendChild(el('p', { class: 'note', text: d.scope === 'all' ? 'Everyone’s comments on this asset.' : 'Your comments on this asset, with the team’s replies and questions.' }));
+      if (d.can_manage || all.some(function (i) { return !i.open; })) {
+        var seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Show' });
+        [['open', 'Open'], ['done', 'Done'], ['all', 'All']].forEach(function (o) {
+          var n = all.filter(function (i) { return o[0] === 'all' || (o[0] === 'open' ? i.open : !i.open); }).length;
+          seg.appendChild(el('button', { type: 'button', 'aria-pressed': (ANN.filter[l.asset] || 'all') === o[0] ? 'true' : 'false', text: o[1] + ' ' + n,
+            onclick: function () { ANN.filter[l.asset] = o[0]; drawAll(); } }));
+        });
+        wrap.appendChild(el('div', { class: 'acts' }, [seg]));
+      }
+      if (!shown.length) {
+        wrap.appendChild(el('p', { class: 'empty', text: all.length ? 'Nothing here with this filter.' : hasSurface ? 'No comments yet. Choose Comment on this, then click the spot.' : 'No comments yet.' }));
+      } else {
+        var ol = el('ol');
+        shown.forEach(function (i) {
+          ol.appendChild(el('li', {}, [el('button', { class: 'ent', type: 'button', 'data-id': String(i.id), 'aria-current': 'false',
+            'aria-label': (i.anchor ? 'Comment ' + i.n : 'General comment ' + i.n) + ' by ' + (i.author_name || 'a colleague') + ', ' + shortWhere(i) + ': ' + firstWords(i.message, 80),
+            onclick: function (e) { select(i); } }, [
+            el('span', { class: 'num' + (i.anchor ? '' : ' gen'), 'aria-hidden': 'true', text: i.anchor ? String(i.n) : 'G' }),
+            el('span', { class: 'tx' }, [
+              el('span', { class: 'meta' }, [el('b', { text: i.author_name || 'A colleague' }), el('span', { text: '· ' + typeName(i.type) + ' · ' + ago(i.created_at) }),
+                el('span', { class: 'pill s-' + i.status, text: STATUS[i.status] || i.status }),
+                i.replies ? el('span', { text: i.replies + (i.replies === 1 ? ' reply' : ' replies') }) : null,
+                i.awaiting_author ? el('span', { class: 'pill wait', text: i.mine ? 'Question for you' : 'Waiting for an answer' }) : null]),
+              el('span', { class: 'first', text: firstWords(i.message, 140) }),
+              el('span', { class: 'meta', text: shortWhere(i) })]),
+          ])]));
+        });
+        wrap.appendChild(ol);
+      }
+      if (d.state === 'error') wrap.appendChild(el('p', { class: 'err', role: 'alert' }, ['Comments couldn’t be refreshed. ', el('button', { class: 'btn', type: 'button', text: 'Try again', onclick: function () { loadAnnotations(l.asset); } })]));
+    }
+    box.appendChild(wrap);
+  }
+
+  var scanTimer = null;
+  function queueScan() { clearTimeout(scanTimer); scanTimer = setTimeout(scanAnnotations, 150); }
+  new MutationObserver(function (muts) {
+    for (var k = 0; k < muts.length; k++) {
+      var t = muts[k].target;
+      if (pinHost && (t === pinHost || pinHost.contains(t))) continue;
+      queueScan(); return;
+    }
+  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-yfb-annotate', 'data-yfb-page', 'data-yfb-version', 'data-yfb-comments'] });
+  scanAnnotations();
+
+  // JS API additions (pinned comments).
+  window.YondrFeedback.refreshComments = function () { Object.keys(ANN.data).forEach(loadAnnotations); };
+  /** { scope: 'all' | 'own', counts: { <asset>: { total, open } } }: counts only for people who see everyone's comments. */
+  window.YondrFeedback.commentCounts = function (assets) {
+    var ids = (assets || []).map(cleanText).filter(Boolean).slice(0, 24);
+    if (!ids.length) return Promise.resolve({ scope: 'own', counts: {} });
+    return api('annotations/counts?project=' + encodeURIComponent(PROJECT) + '&asset=' + encodeURIComponent(ids.join(',')));
+  };
+  try { window.dispatchEvent(new CustomEvent('yondrfeedback:comments-ready')); } catch (e) { /* old browsers */ }
   } // boot
 })();

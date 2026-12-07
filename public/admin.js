@@ -61,6 +61,21 @@
     if (u.protocol !== 'https:' || !rule.host.test(u.hostname)) return null;
     return u.origin + rule.path(String(i.asset));
   }
+  // A comment pinned to an asset (README "Comments pinned to an asset"): the asset (or the page it was left on, on an
+  // overyondrdev.com host) with ?comment=<id>, which opens it with that pin highlighted and its thread open.
+  function pinLinkOf(i) {
+    if (!i || !i.anchor || !i.id) return null;
+    var base = assetLinkOf(i);
+    if (!base) {
+      var u;
+      try { u = new URL(i.url); } catch (e) { return null; }
+      if (u.protocol !== 'https:' || !/^([a-z0-9-]+\.)*overyondrdev\.com$/.test(u.hostname)) return null;
+      u.hash = '';
+      u.searchParams.set('comment', String(i.id));
+      return u.toString();
+    }
+    return base + '?comment=' + encodeURIComponent(String(i.id));
+  }
   /* yfb-asset:end */
   /* yfb-spot:start (pure; tested by test/admin-spot.test.js) */
   // Where the person was: the page, the section in view when they opened the feedback panel (`section`, from
@@ -94,8 +109,24 @@
     return h('div', { class: 'where' }, [
       h('span', {}, [h('span', { class: 'k', text: 'Page: ' }), h('span', { text: page })]),
       sec ? h('span', {}, [h('span', { class: 'k', text: '· Section: ' }), h('b', { text: clipWords(sec, 80) })]) : null,
-      sp.url ? h('a', { class: 'spot', href: sp.url, target: '_blank', rel: 'noopener', html: (sp.exact ? 'Open at this spot ' : 'Open page ') + ICONS.ext }) : null,
+      i.anchor ? h('span', {}, [h('span', { class: 'k', text: '· Spot: ' }), h('b', { text: i.anchor_text || ('Page ' + (i.anchor.page || 1)) })]) : null,
+      pinLinkOf(i) ? h('a', { class: 'spot', href: pinLinkOf(i), target: '_blank', rel: 'noopener', html: 'Open on the asset ' + ICONS.ext }) : null,
+      !pinLinkOf(i) && sp.url ? h('a', { class: 'spot', href: sp.url, target: '_blank', rel: 'noopener', html: (sp.exact ? 'Open at this spot ' : 'Open page ') + ICONS.ext }) : null,
     ]);
+  }
+
+  // The page a comment is pinned to, drawn to scale (its width / height ratio `ar`), with the pin or the area on it.
+  function spotThumb(i) {
+    var a = i.anchor, ar = a.ar || 0.77, w = ar >= 1 ? 120 : Math.round(120 * ar), hh = ar >= 1 ? Math.round(120 / ar) : 120;
+    var box = h('span', { class: 'spot-thumb', role: 'img', 'aria-label': i.anchor_text || 'Pinned spot' });
+    box.style.width = w + 'px'; box.style.height = hh + 'px';
+    if (a.w && a.h) { var ar2 = h('span', { class: 'spot-area' }); ar2.style.left = (a.x * 100) + '%'; ar2.style.top = (a.y * 100) + '%'; ar2.style.width = (a.w * 100) + '%'; ar2.style.height = (a.h * 100) + '%'; box.appendChild(ar2); }
+    var dot = h('span', { class: 'spot-dot' });
+    dot.style.left = ((a.w ? a.x + a.w / 2 : a.x) * 100) + '%'; dot.style.top = ((a.h ? a.y + a.h / 2 : a.y) * 100) + '%';
+    box.appendChild(dot);
+    var old = a.version ? h('div', { style: 'color:var(--muted)', text: 'Left on version ' + a.version }) : null;
+    return h('span', { class: 'spot-row' }, [box, h('span', {}, [h('b', { text: i.anchor_text || 'Pinned' }), old,
+      pinLinkOf(i) ? h('div', {}, [h('a', { href: pinLinkOf(i), target: '_blank', rel: 'noopener', html: 'Open on the asset, pin highlighted ' + ICONS.ext })]) : null])]);
   }
 
   var S = {
@@ -846,6 +877,9 @@
     if (i.asset) row('Asset', h('span', {}, [h('b', { text: i.asset_label || i.asset }), i.asset_label ? h('code', { style: 'margin-left:6px', text: i.asset }) : null, ' ',
       assetLinkOf(i) ? h('a', { href: assetLinkOf(i), target: '_blank', rel: 'noopener', text: 'Open the asset' }) : null, assetLinkOf(i) ? ' · ' : null,
       h('button', { class: 'linkbtn', type: 'button', text: 'All feedback on it', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: i.asset, q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
+    // Pinned comments: a small drawing of the page with the spot, the text, and the link that opens it on the asset.
+    if (i.anchor) row('Spot', spotThumb(i));
+    else if (i.asset && projectOf(i) === 'assets') row('Spot', h('span', { style: 'color:var(--muted)', text: 'General (no exact spot)' }));
     if (/^https?:\/\//.test(i.url || '')) row('Page', h('a', { href: i.url, target: '_blank', rel: 'noopener', text: i.path || i.url }));
     row('Page title', i.page_title);
     var sec = i.section;
@@ -869,7 +903,7 @@
     if (!d.comments.length) body.appendChild(h('p', { style: 'color:var(--muted);margin:0 0 12px', text: 'No comments yet. Start the conversation — replies are visible to ' + name(i.author_email) + ' unless marked as an internal note.' }));
     d.comments.forEach(function (cm) {
       body.appendChild(h('div', { class: 'cm' + (cm.internal ? ' internal' : '') }, [avatar(cm.author_email), h('div', { class: 'bubble' }, [
-        h('div', { class: 'who' }, [name(cm.author_email), cm.internal ? h('span', { text: 'Internal note' }) : null, h('span', { text: ago(cm.created_at) })]),
+        h('div', { class: 'who' }, [name(cm.author_email), cm.internal ? h('span', { text: 'Internal note' }) : cm.kind === 'question' ? h('span', { text: 'Question to the author' }) : null, h('span', { text: ago(cm.created_at) })]),
         h('p', { text: cm.body }),
       ])]));
     });

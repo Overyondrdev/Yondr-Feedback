@@ -1,5 +1,5 @@
 // The fictional people who exist on STAGING only (https://staging-feedback.overyondrdev.com). The staging reset
-// (src/staging.js) makes Ada an owner and Ben an admin; Cy and Dee are staff. The test sign-in accepts only them and the
+// (src/staging.js) makes Ada an owner and Ben an admin; Cy and Dee are staff (and the Asset Library's people below). The test sign-in accepts only them and the
 // end-to-end tests (e2e/) act as them. They are not real people and have no Google accounts, so they can never sign in
 // to the live tool. Plain JS so the Node scripts and the tests can import it too.
 
@@ -9,6 +9,13 @@ export const TEST_PEOPLE = {
   admin: { email: 'ben.admin@overyondr.com', name: 'Ben Admin', role: 'admin' },
   staff: { email: 'cy.staff@overyondr.com', name: 'Cy Staff', role: null },
   other: { email: 'dee.new@overyondr.com', name: 'Dee New', role: null },
+  // The Asset Library staging twin's fictional people (asset-library src/test-people.js), so its end-to-end tests can
+  // pin comments as them: Val (Viewer) and Colin (Contributor) see only their own comments, Bea (Brand admin) sees
+  // everyone's on the library's assets because the library says so (src/portals.js), Oscar (Owner) is an owner in both.
+  assetViewer: { email: 'val.viewer@overyondr.com', name: 'Val Viewer', role: null },
+  assetContributor: { email: 'colin.contrib@overyondr.com', name: 'Colin Contributor', role: null },
+  assetAdmin: { email: 'bea.brand@overyondr.com', name: 'Bea Brand-admin', role: null },
+  assetOwner: { email: 'oscar.owner@overyondr.com', name: 'Oscar Owner', role: 'owner' },
 };
 
 export const TEST_EMAILS = Object.values(TEST_PEOPLE).map((p) => p.email);

@@ -180,6 +180,13 @@ export const ADDED_COLUMNS = [
   //   validity_state  fixed | changed | still_valid | cant_tell; validity_json { result, summary, evidence, checked_at, commits }
   ['feedback', 'validity_state', 'TEXT'],
   ['feedback', 'validity_json', 'TEXT'],
+  // Pinned comments (2026-12, src/anchors.js): the exact spot on an asset. anchor_json { surface, page, x, y, w?, h?,
+  // version?, ar?, label? } (0..1 of the displayed image); anchor_text "Page 1, top-left (18%, 22%)". NULL = a general
+  // comment (every older row).
+  ['feedback', 'anchor_json', 'TEXT'],
+  ['feedback', 'anchor_text', 'TEXT'],
+  // comments.kind: 'question' = a follow-up question to the author (shown as "Question"); NULL = a reply.
+  ['comments', 'kind', 'TEXT'],
 ];
 
 // Run after the columns exist.

@@ -41,7 +41,10 @@ export function stagingProblems(cfg) {
   for (const k of Object.keys(vars)) if (!(k in sv) && k !== 'DEV_EMAIL') p.push(`env.staging.vars must repeat ${k} (vars are not inherited)`);
   if (st.workers_dev !== false || st.preview_urls !== false) p.push('env.staging needs workers_dev: false and preview_urls: false');
   if (st.name && st.name === cfg.name) p.push('env.staging must not use the production Worker name');
-  if (st.services && st.services.length) p.push('env.staging must not bind other Workers');
+  // Staging may bind other Workers' STAGING twins only (pinned comments ask a portal's staging twin for the person's
+  // role); production never binds a staging Worker.
+  for (const sv of st.services || []) if (!/-staging$/.test(sv.service || '')) p.push(`env.staging may only bind staging Workers (${sv.service})`);
+  for (const sv of cfg.services || []) if (/-staging$/.test(sv.service || '')) p.push(`production must not bind the staging Worker ${sv.service}`);
   const hosts = (r) => (r || []).map((x) => (typeof x === 'string' ? x : x.pattern));
   if (!hosts(st.routes).length) p.push('env.staging needs its own route');
   for (const h of hosts(st.routes)) {

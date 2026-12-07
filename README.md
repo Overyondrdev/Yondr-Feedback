@@ -120,6 +120,79 @@ that feedback about one item:
 </button>
 ```
 
+### Comments pinned to an asset
+
+Owner's request, 7 Dec 2026: *"I want to see the feedback on the flyer itself. I want to see what part of the asset a
+comment was left on, who left it and what it is. It's important that we know the exact spot where something was left.
+… Admins and owners see everyones feedback. Regular users see their own feedback and any followup questions that
+someone left to clarify. People see their feedback based on their login and the permissions that have been given per
+subdomain portal. Feedback can be store on a master admin page for archives, but the majority of interaction needs to
+be done on the asset itself."*
+
+A page opts in per element; nothing changes on pages without these attributes.
+
+```html
+<!-- Each image people can comment on (here: both pages of a flyer) -->
+<img src="…/page-1.png" alt="Flyer, page 1 of 2"
+     data-yfb-annotate="usedufly1"          data-yfb-page="1"
+     data-yfb-version="v_8c1d"              data-yfb-asset-label="US Education flyer · Option 1"
+     data-yfb-surface-label="Page 1">
+<!-- Optional: where the list of comments goes (an empty element; the widget fills it) -->
+<div data-yfb-comments="usedufly1"></div>
+```
+
+| Attribute | What it does |
+| --- | --- |
+| `data-yfb-annotate` | The asset id (stored as the item's `asset` and as the anchor's `surface`). Required. |
+| `data-yfb-page` | Which page of the asset this image is (default 1). |
+| `data-yfb-version` | The asset version shown. Pins left on another version are drawn dashed and the thread says "Left on an earlier version". |
+| `data-yfb-asset-label` | The asset's name, shown in the composer and the admin. |
+| `data-yfb-surface-label` | How the spot is named ("Page 1", "Back", "Image"); default `Page <n>`. |
+| `data-yfb-comments` | The list of comments for that asset (everyone's or the person's own, see below), with **Comment on this**, **Hide pins**, **General comment** and an Open / Done / All filter. Each entry is a button: it scrolls to the pin, highlights it and opens its thread (the keyboard path to every pin). |
+
+What people get:
+- **Pins**: small numbered markers at the stored spots (an area is drawn as a dashed box), in their own Shadow DOM
+  layer (`#yondr-feedback-pins`, `z-index: 30`, under a sticky page header) over the image; done items are pale.
+  They are focusable buttons named "Comment 3 by Val V.: <first words>". **Hide pins** hides them (remembered in this
+  browser); a **Comment** button sits on the image's top-right corner (only when the image is at least 160 × 90 px).
+- **Comment on this**: click or tap the spot, or drag over an area; with the keyboard, the arrow keys move a cross
+  (Shift for small steps) and Enter places it; Escape cancels. A small composer opens next to the spot (type and
+  message; a **bottom sheet** at 640 px and below, with the feedback tab hidden while it is open). **Post comment**
+  sends it once (never retried); if it fails the text stays and the error says so.
+- **Threads** open next to the pin: who left it (name from the people directory, never an email address), when, the
+  type, the status, the spot ("Page 1, top-left (18%, 22%)"), the message and the replies. Anyone who sees the item but
+  isn't its author can **Reply** or **Ask a question** (a follow-up question, labelled *Question*); the author sees
+  "There's a question for you" and answers in the same box. The portal's admins and owners can **Mark done** /
+  **Reopen**; the feedback tool's owners get **Implement**, **Later**, **Deny** and **Reject** right there (Implement's
+  questions are answered in the dashboard). Feedback admins get a link to the item in the dashboard.
+- `?comment=<id>` on the page's address opens it with that pin highlighted and its thread open (the admin, the emails
+  and *My feedback* link there).
+- `prefers-reduced-motion` turns the highlight pulse and the pop-in off. Reads are retried (three tries); if the
+  feedback tool can't be reached the list says *"Comments couldn't be loaded. Try again."* and the page works as before.
+
+**Who sees what** (enforced by the API, never by the widget; `src/portals.js`):
+- The feedback tool's own **admins and owners** (D1 `admins`) see everything, as in the dashboard.
+- The **admins and owners of the portal** the item belongs to see everyone's comments on that portal's assets. The
+  feedback tool asks the portal itself, **as the person**: over a service binding to the portal's Worker it calls the
+  portal's own role endpoint with **only the person's `yondr_session` cookie** (on staging also the staging test
+  session), no token or shared secret; the answer `{ role }` is mapped per project (`PORTALS`) and cached for 60
+  seconds per person. If the portal can't be reached (or isn't in `PORTALS`), the answer is **own only** for 10
+  seconds, then it asks again.
+- **Everyone else** sees only their own comments, with the replies and follow-up questions on them. Other people's
+  items, pins and threads are never sent to them (404).
+
+| Project | Binding | Asks | Sees everyone's |
+| --- | --- | --- | --- |
+| `assets` (Asset Library) | `ASSET_LIBRARY` → `yondr-asset-library` (staging: `yondr-asset-library-staging`) | `GET https://assets.overyondrdev.com/api/ops/my-role` | Brand admins (`admin`), owners (`owner`) |
+
+Add a portal: a `services` entry in `wrangler.jsonc` (production → the portal's Worker; `env.staging` → its staging
+twin, which `scripts/staging-rules.mjs` insists on), a `GET` endpoint in the portal answering `{ role }` for the
+signed-in person, and a line in `PORTALS`.
+
+JS API additions: `YondrFeedback.refreshComments()` reloads the comments of every asset on the page;
+`YondrFeedback.commentCounts(['a', 'b'])` → `{ scope, counts: { a: { total, open } } }` (counts only for people who see
+everyone's comments, `scope: 'all'`; otherwise `{ scope: 'own', counts: {} }`), e.g. for a compare view.
+
 ### JavaScript API
 
 The script defines `window.YondrFeedback` when it has loaded (and fires a `yondrfeedback:ready` event on `window`).
@@ -251,6 +324,11 @@ owner, sort; each item shows **Page: title (path, project) · Section: heading**
 pages, by project and page), People & access, CSV export.
 Left navigation (collapses behind **Menu** in a sticky header on phones, like Yondr Ops). The admin and the widget
 follow the platform's shared look, [Yondr UI](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/handbook/13-design-system.md).
+
+A pinned comment shows **Spot: Page 1, top-left (18%, 22%)** in the Inbox row with **Open on the asset**, and its details
+show a small drawing of the page (to scale) with the pin or area, the version it was left on and **Open on the asset, pin
+highlighted** (`?comment=<id>`; for Asset Library items `https://<host>/a/<id>?comment=<id>`). Follow-up questions are
+labelled *Question to the author* in the discussion. Asset Library items without a spot say *General (no exact spot)*.
 
 Each item's details show the **Section** (heading, heading trail, "Section 3 of 7", when it was taken, CSS path) and
 an **Open at this spot** link: the pinned element when there is one, else the section (id + selector), with the scroll
@@ -413,7 +491,9 @@ one email when the hour is over. Nobody is emailed about their own changes. Owne
 a kind email (subject "About your feedback #n", the reason or the category's reply in it); **Already fixed** sends "Your
 feedback #n was already fixed — thanks!"; **Later**, **Implement** (while it is being built) and reopening from Later
 send nothing; the author hears when it is live (Done). Each person can turn it off with **Email me
-about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`).
+about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`). A follow-up question gets the subject
+*"A question about your feedback #n"* and "… asked you a question"; for a pinned comment the email links to the asset
+with `?comment=<id>`.
 
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
   access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the toggle
@@ -443,7 +523,8 @@ The card also says whether emails to authors are on.
 `docs/PLATFORM.md` §9). The staging twin is the same code as Worker **`yondr-feedback-staging`** on
 **https://staging-feedback.overyondrdev.com** (`env.staging` in `wrangler.jsonc`), with its own D1
 `yondr-feedback-staging` and KV `yondr-feedback-screenshots-staging`, fictional people only (`src/test-people.js`: Ada
-Owner, Ben Admin, Cy Staff, Dee New), a red **STAGING** ribbon on the admin and staging pages, and:
+Owner, Ben Admin, Cy Staff, Dee New, and the Asset Library twin's Val Viewer, Colin Contributor, Bea Brand-admin and
+Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here too), a red **STAGING** ribbon on the admin and staging pages, and:
 
 - **CORS**: staging answers only `https://staging-*.overyondrdev.com` (the portals' staging twins and its own pages), so
   a staging portal can load `https://staging-feedback.overyondrdev.com/widget.js`; live sites can't write into staging.
@@ -472,6 +553,9 @@ type and a part and no screenshot → Ben triages it in the admin: filters, stat
 feedback and gets one email in the Outbox → a simulated verified auto-fix makes it Done with the automatic comment →
 Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it → Cy turns emails off) and permissions
 (signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session)
+the **pinned comments** (`e2e/pinned.spec.mjs`, on the test page's sample flyer, `?annotate=1`: Cy pins a comment
+at a spot → it is there after a reload → Dee can't see it → Ben asks a question in the pin's thread → Cy answers → Ada
+finds the spot in the dashboard and its link opens the page with the pin highlighted → layout at 375, 768, 1280)
 and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, a byte-identical copy of the canonical helper
 overyondr-website-v1 `scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
 screenshot of each state): every admin view, an item with a screenshot and page/section/asset context, the enlarged
@@ -489,7 +573,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | --- | --- |
 | `feedback` | One item: `author_email`, `project`, `asset`, `asset_label`, `topic` (part of the tool, see *Options per project*; NULL if none), `url`, `path`, `page_title`, `type`, `priority`, `status`, `title`, `message`, `assignee`, `tags` (JSON), `context` (JSON: viewport, scroll, browser, pinned element), `section_json` (JSON: the section in view, see *Where on the page*; NULL on older rows), `score`, `comment_count`, `attachment_count`. `site` is the legacy name of `project` (kept equal to it). |
 | `attachments` | Screenshot metadata; the image is in KV under `shot/<id>` |
-| `comments` | Replies; `internal = 1` = admin-only note |
+| `comments` | Replies; `internal = 1` = admin-only note; `kind = 'question'` = a follow-up question to the author (2026-12) |
 | `votes` | Agree (+1) / disagree (−1) per admin |
 | `activity` | Audit trail (created, updated, commented, admin_added, …) |
 | `admins` | `email`, `role` (`owner` / `admin`) |
@@ -500,6 +584,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `notify_prefs` | Each person's "Email me about my feedback" (`email_me`; no row = on) |
 | `author_notices` | News for an author (`status` / `comment`), `sent_at` and `outcome` (`sent`, `off`, `gone`, `failed`, `expired`) |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
+| `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
 | `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
 | `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
 
@@ -519,12 +604,14 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | --- | --- | --- |
 | `GET me` | anyone | `{ email, role, isAdmin, email_me, emails_on, page_visibility }` |
 | `PATCH me` | anyone | `{ email_me: true \| false }`: Email me about my feedback |
+| `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
+| `GET annotations/counts?project=&asset=a,b` | anyone | `{ scope: 'all', counts: { a: { total, open } } }` for people who see everyone's comments, otherwise `{ scope: 'own', counts: {} }` |
 | `GET feedback/page?project=&path=&asset=` | anyone | With `page_visibility = staff`: `{ enabled: true, items: [{ id, project, asset, asset_label, path, type, priority, status, title, message, score, comment_count, created_at, mine, author_name, my_vote }] }` (no email addresses); otherwise `{ enabled: false, items: [] }` |
 | `GET settings` / `PATCH settings` | admins / owners | `{ settings: { page_visibility }, emails_on, email_mode }` / `{ page_visibility: 'own' \| 'staff' }` |
 | `GET feedback?scope=mine\|all&project=&topic=&asset=&status=&type=&priority=&assignee=&author=&path=&q=&sort=&limit=` | anyone (`all` = admins) | List. `asset=` (empty) = page feedback only; `site=` still works as `project=` |
-| `POST feedback` | anyone | `{ project, asset?, assetLabel?, topic?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json`. `topic` is optional (an id; anything else is stored as none) |
-| `GET/PATCH/DELETE feedback/:id` | author (limited) or admin | Detail / edit / withdraw or delete |
-| `POST feedback/:id/comments`, `POST feedback/:id/vote` | author or admin | Reply (`internal` for admins) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
+| `POST feedback` | anyone | `{ project, asset?, assetLabel?, topic?, type, priority, message, title?, url, path, pageTitle, context, screenshots: [{ dataUrl, width, height }] }` → `{ id }`. `context.section` is optional (older widgets don't send it); it is cleaned (known fields only, clipped) and stored as `section_json`. `anchor` (optional) is a pinned comment's spot `{ surface, page, x, y, w?, h?, version?, ar?, label? }` (cleaned by `src/anchors.js`; anything invalid is dropped and the item is a general comment) `topic` is optional (an id; anything else is stored as none) |
+| `GET/PATCH/DELETE feedback/:id` | author (limited), admin, or the portal's admins and owners (read, and `status` `done` / `reviewing` only) | Detail / edit / withdraw or delete. The detail adds `item.author_name`, `item.mine`, `comments[].author_name` and `access: { via, can_status }` |
+| `POST feedback/:id/comments`, `POST feedback/:id/vote` | author, admin, or the portal's admins and owners (comments) | Reply (`internal` for admins; `kind: 'question'` = a follow-up question, from anyone but the author) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
 | `POST feedback/:id/decision` | **owners** | `{ action: 'implement' \| 'deny' \| 'later' \| 'reject' \| 'reopen', reason?, remind_on?, category?, duplicate_of?, note?, answers?: [{ id, answer }], confirmed?, mode?: 'team', validity_ack? }` → the item (as `GET feedback/:id`). 403 for admins and staff; 503 for Implement when Ops isn't connected |
 | `POST feedback/:id/check` | admins, owners | "Still valid?" now → the item |
 | `POST ops/autofix`, `POST ops/notify` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
@@ -567,6 +654,9 @@ the background), Ops reports and author emails. An unexpected error is a JSON me
   32+ characters; no token configured = closed) plus the CSRF rule; they change only what *From Ops* says.
 - **Staging** (`STAGING = "1"` only): CORS for `https://staging-*.overyondrdev.com` only, the test sign-in, and
   `/__staging/`; see *Staging*. Production never has these.
+- **Portals' roles** (pinned comments): the service bindings in `PORTALS` (`src/portals.js`) carry only the caller's
+  own `yondr_session` (staging: and `yondr_test_session`) to the portal's role endpoint; no token exists for this.
+  A failed or unknown answer means own only. Staging binds only the portals' staging twins.
 - **People directory**: `DIRECTORY` (KV `yondr-directory` of yondr-auth) is bound read-only for names in *On this page*;
   only `src/people.js` reads it, `get` only (`npm run check`).
 

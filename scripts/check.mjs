@@ -37,7 +37,9 @@ if (!readFileSync(join(ROOT, 'src/yondr-session.js'), 'utf8').includes('Source o
 
 // 4. Text-file content rules. This repository is public: no personal email addresses (tests use fictional people).
 const FICTIONAL = new Set(['you@overyondr.com', 'name@overyondr.com', 'ada.owner@overyondr.com', 'ben.admin@overyondr.com',
-  'cy.staff@overyondr.com', 'dee.new@overyondr.com']);
+  'cy.staff@overyondr.com', 'dee.new@overyondr.com',
+  // The Asset Library staging twin's fictional people (src/test-people.js).
+  'val.viewer@overyondr.com', 'colin.contrib@overyondr.com', 'bea.brand@overyondr.com', 'oscar.owner@overyondr.com']);
 const SQUARESPACE = /(squarespace-cdn\.com|static1\.squarespace\.com|assets\.squarespace\.com|sqspcdn\.com)/;
 for (const f of files.filter((f) => /\.(m?js|json|jsonc|md|html|css|sql|yml|yaml|txt|toml)$|^CODEOWNERS$|\/CODEOWNERS$/.test(f))) {
   const text = readFileSync(join(ROOT, f), 'utf8');

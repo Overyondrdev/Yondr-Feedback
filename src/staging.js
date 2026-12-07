@@ -209,6 +209,24 @@ ${widget ? `<script src="/widget.js" data-project="${esc(widget)}"${toolbar ? ' 
   { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex, nofollow' } });
 }
 
+// A fictional two-page "flyer" (drawn here, no real asset) marked for pinned comments: data-yfb-annotate on each page
+// image and a data-yfb-comments list (README "Comments pinned to an asset"). The test page's ?annotate=1.
+export const SAMPLE_SURFACE = 'sample-flyer';
+function flyerPage(n) {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="850" height="1100" viewBox="0 0 850 1100"><rect width="850" height="1100" fill="#f4f9d1"/>` +
+    `<rect x="0" y="0" width="850" height="300" fill="#1c300b"/><text x="60" y="180" font-family="Georgia" font-size="72" fill="#daff6b">Sample flyer</text>` +
+    `<text x="60" y="400" font-family="Arial" font-size="40" fill="#1e1e1e">Page ${n} of 2 (fictional)</text>` +
+    `<rect x="60" y="480" width="730" height="360" rx="24" fill="#9dae7e"/><text x="60" y="960" font-family="Arial" font-size="30" fill="#4f6b35">Pin a comment anywhere on this page.</text></svg>`;
+  return `<figure style="margin:0;flex:1 1 260px;max-width:420px"><img src="data:image/svg+xml;base64,${btoa(svg)}" alt="Sample flyer, page ${n} of 2" width="850" height="1100"
+  style="display:block;width:100%;height:auto;border:1px solid #d3d6c8;border-radius:8px" data-yfb-annotate="${SAMPLE_SURFACE}" data-yfb-page="${n}" data-yfb-version="sample-v1"
+  data-yfb-asset-label="Sample flyer (fictional)"><figcaption class="muted">Page ${n} of 2</figcaption></figure>`;
+}
+function sampleFlyer() {
+  return `<section id="flyer"><h2>Sample flyer</h2><p>Pin a comment on the exact spot: <strong>Comment on this</strong>, then click or drag on a page.</p>
+<div style="display:flex;flex-wrap:wrap;gap:16px">${flyerPage(1)}${flyerPage(2)}</div>
+<div data-yfb-comments="${SAMPLE_SURFACE}" style="margin-top:16px;max-width:860px"></div></section>`;
+}
+
 /** Add the ribbon to an HTML response (staging only). */
 export async function withRibbon(res) {
   if (!(res.headers.get('content-type') || '').includes('text/html') || !res.body) return res;
@@ -295,7 +313,8 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
 Feedback sent here stays on staging.</p>
 <section id="first"><h2>First section</h2><p>Some text to give feedback about.</p></section>
 <section id="second"><h2>Secton two</h2><p>A heading with a typo, for testing.</p></section>
-<section id="third"><h2>Third section</h2><p>More text.</p></section>`, { widget: project, toolbar });
+<section id="third"><h2>Third section</h2><p>More text.</p></section>
+${url.searchParams.get('annotate') === '1' ? sampleFlyer() : '<p class="muted"><a href="?annotate=1">Try comments pinned to a sample flyer</a></p>'}`, { widget: project, toolbar });
   }
   if (path === '/__staging/outbox' && method === 'GET') {
     const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
