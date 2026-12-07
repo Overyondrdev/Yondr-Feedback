@@ -84,12 +84,17 @@ async function forOps(env, id) {
   }, null);
 }
 
+// implement_state is the one source of where an Implement stands; implement.state always shows the same value.
+function implementInfo(state, info) {
+  return info && state ? { ...info, state } : info;
+}
+
 function row(r) {
   if (!r) return r;
   const { section_json: sectionJson, implement_json: implementJson, validity_json: validityJson, ...rest } = r;
   const parse = (s) => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
   return { ...rest, project: r.project || r.site, tags: JSON.parse(r.tags || '[]'), context: JSON.parse(r.context || '{}'), section: parse(sectionJson),
-    implement: parse(implementJson), validity: parse(validityJson) };
+    implement: implementInfo(r.implement_state, parse(implementJson)), validity: parse(validityJson) };
 }
 
 function dataUrlToBytes(dataUrl) {

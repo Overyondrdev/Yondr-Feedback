@@ -392,6 +392,9 @@ Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <O
 - `POST /api/ops/autofix` `{ feedback_id, autofix_id, event: "progress", state, kind?, issue_url?, pr_url?, message? }`:
   where a fix stands (`queued`, `building`, `awaiting_approval`, `publishing`, `failed`, `cancelled`, `with_team`), shown
   on the item. An item being implemented that fails or goes to the team becomes **Planned** (team note). Once per state.
+  `live` only confirms a fix the `verified` event already made live (it never makes an item live by itself). The item's
+  `implement_state` is the one source of where it stands: `implement.state` in the API always equals it, and every
+  outcome or progress event keeps the stored `implement_json.state` in step.
 - `POST /api/ops/autofix` `{ feedback_id, event: "validity", validity: { result, summary, evidence, checked_at, commits } }`:
   Ops' daily "Still valid?" result (no `autofix_id`); Fixed closes an item still in review as Already fixed.
 - `POST /api/ops/notify`: sends author emails that waited for their hour.
