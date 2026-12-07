@@ -6,8 +6,12 @@
 // comment was left, and a POINT as relative coordinates (0..1 of the displayed image box, so it survives resizing),
 // optionally with a small AREA (w, h, also 0..1). `ar` is the box's width / height, so the admin can draw a
 // thumbnail of the right shape. Everything is optional except surface, x and y; anything else is dropped.
+// Asset review (2026-12) adds one optional SHAPE drawn with the comment: `shape: 'arrow'` with its tail at (x2, y2) and
+// its tip at the point (x, y), or `shape: 'pen'` with `points` [[x, y], …] (a freehand highlight, at most 80 points,
+// the first one at the point). An area stays w/h as before. Shapes are only shown while their thread is open.
 // Pure functions (tested by test/anchors.test.js).
 
+export const MAX_POINTS = 80;
 const SURFACE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const unit = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '')) && Number.isFinite(+v) && +v >= 0 && +v <= 1 ? Math.round(+v * 10000) / 10000 : null;
@@ -28,6 +32,14 @@ export function cleanAnchor(v) {
     w = Math.min(w, Math.round((1 - x) * 10000) / 10000);
     h = Math.min(h, Math.round((1 - y) * 10000) / 10000);
     if (w > 0 && h > 0) { out.w = w; out.h = h; }
+  }
+  if (!out.w && v.shape === 'arrow') {
+    const x2 = unit(v.x2);
+    const y2 = unit(v.y2);
+    if (x2 != null && y2 != null && (x2 !== x || y2 !== y)) Object.assign(out, { shape: 'arrow', x2, y2 });
+  } else if (!out.w && v.shape === 'pen' && Array.isArray(v.points)) {
+    const points = v.points.slice(0, MAX_POINTS).map((p) => (Array.isArray(p) ? [unit(p[0]), unit(p[1])] : [null, null])).filter((p) => p[0] != null && p[1] != null);
+    if (points.length >= 2) Object.assign(out, { shape: 'pen', points });
   }
   const version = String(v.version ?? '').trim();
   if (VERSION_RE.test(version)) out.version = version;
@@ -55,6 +67,8 @@ export function describeAnchor(a) {
   const cx = a.w ? a.x + a.w / 2 : a.x;
   const cy = a.h ? a.y + a.h / 2 : a.y;
   const at = `${pct(a.x)}, ${pct(a.y)}`;
+  if (a.shape === 'arrow') return `${where}, arrow to ${regionOf(a.x, a.y)} (${at})`;
+  if (a.shape === 'pen') return `${where}, highlight at ${regionOf(a.x, a.y)} (${at})`;
   return a.w && a.h
     ? `${where}, area at ${regionOf(cx, cy)} (${at}; ${pct(a.w)} × ${pct(a.h)})`
     : `${where}, ${regionOf(cx, cy)} (${at})`;

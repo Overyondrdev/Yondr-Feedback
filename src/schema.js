@@ -124,7 +124,7 @@ export const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     feedback_id INTEGER NOT NULL,
     recipient TEXT NOT NULL,
-    kind TEXT NOT NULL,                  -- status | comment
+    kind TEXT NOT NULL,                  -- status | comment | mention (asset review: recipient = the person mentioned)
     detail TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     sent_at TEXT,
@@ -139,6 +139,31 @@ export const SCHEMA = [
     feedback_id INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (autofix_id, event)
+  )`,
+  // Asset review (2026-12, src/review.js; README "Asset review"): people @mentioned in a thread. A mention lets that
+  // person see and reply to the thread and sends them one email (src/notify.js, kind 'mention').
+  `CREATE TABLE IF NOT EXISTS mentions (
+    feedback_id INTEGER NOT NULL,
+    email TEXT NOT NULL,
+    by_email TEXT NOT NULL,
+    comment_id INTEGER,                  -- the reply that mentioned them; NULL = mentioned in the comment itself
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (feedback_id, email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS mentions_email ON mentions(email, feedback_id)`,
+  // The review state of one asset (2026-12, src/review.js): in_review | changes_requested | approved, a short summary
+  // and the version it applies to; digest_json = the latest digest of its open comments (counts, and an AI line).
+  `CREATE TABLE IF NOT EXISTS asset_reviews (
+    project TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    state TEXT NOT NULL,
+    summary TEXT,
+    version TEXT,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    digest_json TEXT,
+    digest_at TEXT,
+    PRIMARY KEY (project, asset)
   )`,
 ];
 
@@ -187,6 +212,9 @@ export const ADDED_COLUMNS = [
   ['feedback', 'anchor_text', 'TEXT'],
   // comments.kind: 'question' = a follow-up question to the author (shown as "Question"); NULL = a reply.
   ['comments', 'kind', 'TEXT'],
+  // Asset review (2026-12): anchor_carry = JSON array of later asset versions a pinned thread was carried forward to
+  // ("still applies to v2"); the anchor itself is never rewritten. NULL = only the version it was left on.
+  ['feedback', 'anchor_carry', 'TEXT'],
 ];
 
 // Run after the columns exist.

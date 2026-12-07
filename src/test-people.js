@@ -38,3 +38,45 @@ export const TEST_ITEMS = [
   { by: 'staff', type: 'content', priority: 'normal', status: 'new', title: 'Sample: heading typo, already fixed',
     message: 'Sample item (fictional). The second heading said "Secton"; this one was already fixed since, for the "Still valid?" check.' },
 ];
+
+// The asset review demo (POST /__staging/seed-review; README "Asset review"): fictional comments on the Asset Library
+// twin's sample flyer `smprevdemo` (two pages, versions v1 and v2). Every person, comment and reaction is made up.
+// x/y are 0..1 of the page; `on`: the version a comment was left on; `carry`: versions it was carried forward to.
+export const REVIEW_DEMO = {
+  asset: 'smprevdemo',
+  label: 'Sample flyer: Review demo',
+  path: '/a/smprevdemo',
+  v1: 'vsmprevdemo1',
+  v2: 'vsmprevdemo2',
+  review: { by: 'assetAdmin', state: 'changes_requested', summary: 'Headline spacing on page 1 and the phone number on page 2; the rest is close.' },
+  items: [
+    { key: 'headline', by: 'assetViewer', on: 'v2', page: 1, x: 0.3, y: 0.205, type: 'design', status: 'new',
+      message: 'The headline sits too close to the logo. Can it have more room?',
+      reactions: { assetAdmin: 1, assetOwner: 1, admin: 1 },
+      replies: [{ by: 'assetAdmin', kind: 'question', body: 'Should the headline move down, or should the logo get smaller?' }] },
+    { key: 'weight', by: 'assetOwner', on: 'v2', page: 1, x: 0.345, y: 0.23, type: 'design', status: 'new',
+      message: 'Try the lighter weight of the headline font here; it feels heavy next to the photo.',
+      reactions: { assetAdmin: 1, admin: -1 } },
+    { key: 'clear', by: 'assetAdmin', on: 'v2', page: 1, x: 0.275, y: 0.18, type: 'design', status: 'new',
+      message: 'Keep the clear space around the logo from the brand guidelines.',
+      reactions: { assetOwner: 1 } },
+    { key: 'date', by: 'assetContributor', on: 'v2', page: 1, x: 0.08, y: 0.66, w: 0.52, h: 0.15, type: 'content', status: 'new',
+      message: 'The date and time block reads small on phones. Can it be larger?' },
+    { key: 'phone', by: 'staff', on: 'v2', page: 2, x: 0.3, y: 0.835, shape: 'arrow', x2: 0.55, y2: 0.7, type: 'content', status: 'reviewing',
+      message: 'Please check this phone number before it goes to print.', mentions: ['assetContributor'],
+      replies: [{ by: 'assetContributor', body: 'Checking it with the events team now.' }] },
+    { key: 'qr', by: 'other', on: 'v2', page: 2, x: 0.79, y: 0.8, shape: 'pen',
+      points: [[0.79, 0.8], [0.86, 0.785], [0.93, 0.8], [0.95, 0.87], [0.93, 0.94], [0.86, 0.955], [0.79, 0.94], [0.77, 0.87], [0.79, 0.8]],
+      type: 'design', status: 'new', message: 'The QR code is very close to the edge for print.' },
+    { key: 'photo', by: 'admin', on: 'v2', page: 2, x: 0.5, y: 0.35, type: 'praise', status: 'new',
+      message: 'Love the photo crop on this page.', reactions: { assetOwner: 1, assetAdmin: 1 } },
+    { key: 'typo', by: 'assetViewer', on: 'v1', page: 1, x: 0.25, y: 0.33, type: 'content', status: 'done',
+      message: 'Typo in the subtitle: "parnets".', replies: [{ by: 'assetAdmin', body: 'Fixed in v2. Thanks!' }] },
+    { key: 'footer', by: 'assetOwner', on: 'v1', page: 2, x: 0.5, y: 0.95, type: 'design', status: 'new',
+      message: 'The footer should be Lichen, not grey.' },
+    { key: 'school', by: 'assetContributor', on: 'v1', page: 1, x: 0.86, y: 0.07, type: 'design', status: 'new', carry: ['v2'],
+      message: 'Add the school’s logo in the top-right corner.' },
+    { key: 'overall', by: 'other', on: null, type: 'idea', status: 'new',
+      message: 'Overall this option feels calmer than the others.' },
+  ],
+};

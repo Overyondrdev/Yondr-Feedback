@@ -191,7 +191,7 @@ test('a Brand admin asks a follow-up question; the author is emailed and answers
   assert.equal((await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'me too' } })).status, 404);
 });
 
-test('portal admins mark done or reopen, nothing else; regular users can\'t change the status', async () => {
+test('portal admins mark done or reopen, nothing else; authors resolve their own; others can\'t change the status', async () => {
   const a = await pin(VIEWER, 'Fix the margin');
   const done = await call(`feedback/${a.data.id}`, { method: 'PATCH', as: BRAND, body: { status: 'done' } });
   assert.equal(done.status, 200);
@@ -200,7 +200,10 @@ test('portal admins mark done or reopen, nothing else; regular users can\'t chan
   assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: BRAND, body: { status: 'rejected' } })).status, 403);
   assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: BRAND, body: { message: 'edited' } })).status, 400);
   assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: BRAND, body: { status: 'reviewing' } })).data.item.status, 'reviewing');
-  assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: VIEWER, body: { status: 'done' } })).status, 400);
+  // Asset review: the author may resolve their own open comment (and reopen it once resolved), nothing else.
+  assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: VIEWER, body: { status: 'done' } })).data.item.status, 'done');
+  assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: VIEWER, body: { status: 'reviewing' } })).data.item.status, 'reviewing');
+  assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: VIEWER, body: { status: 'agreed' } })).status, 400);
   assert.equal((await call(`feedback/${a.data.id}`, { method: 'PATCH', as: OTHER, body: { status: 'done' } })).status, 404);
 });
 

@@ -501,13 +501,17 @@
       admin_added: 'added an admin', admin_removed: 'removed an admin', setting_changed: 'changed a setting',
       decided: { implement: 'chose Implement for', send_to_team: 'sent to the team:', deny: 'denied', later: 'parked', reject: 'rejected', reopen: 'reopened' }[(a.detail || {}).decision],
       validity: 'checked “Still valid?” on', ops_progress: 'updated the build of',
+      // Asset review (README "Asset review"): reactions, @mentions, the asset's review state.
+      reacted: { '1': 'agreed with', '-1': 'disagreed with', '0': 'took back a reaction on' }[String((a.detail || {}).value)], mentioned: 'mentioned someone on', asked: 'asked a question on',
+      review_state: 'set the review state of',
       ops_autofix: { verified: 'marked fixed (auto-fix verified):', reverted: 'reopened (auto-fix reverted):', rejected: 'reopened (auto-fix rejected):' }[(a.detail || {}).event] }[a.action] || a.action;
-    var what = a.feedback_id ? '#' + a.feedback_id : (a.detail && (a.detail.email || a.detail.key)) || '';
+    var what = a.feedback_id ? '#' + a.feedback_id : a.action === 'review_state' && a.detail ? (a.detail.project + ' asset ' + a.detail.asset) : (a.detail && (a.detail.email || a.detail.key)) || '';
     var extra = a.action === 'validity' && a.detail ? (VALIDITY[a.detail.result] || a.detail.result) + (a.detail.closed ? ' · moved to Already fixed' : '')
       : a.action === 'ops_progress' && a.detail ? stepLabel(a.detail.state)
       : a.action === 'decided' && a.detail && a.detail.state ? stepLabel(a.detail.state)
       : (a.action === 'ops_autofix' || a.action === 'decided') && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to) + (a.detail.remind_on ? ' · remind on ' + a.detail.remind_on : '') + (a.detail.category ? ' · ' + (REJECT[a.detail.category] || a.detail.category) : '')
       : a.action === 'setting_changed' && a.detail ? (a.detail.from || '—') + ' → ' + a.detail.to
+      : a.action === 'review_state' && a.detail ? ({ in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' }[a.detail.to] || a.detail.to)
       : a.action === 'updated' ? Object.keys(a.detail || {}).map(function (k) { var c = a.detail[k]; return k + ' → ' + (k === 'status' ? (STATUS[c.to] || c.to) : Array.isArray(c.to) ? c.to.join(', ') : (c.to || '—')); }).join(', ') : '';
     return h('div', { class: 'ev' }, [avatar(a.actor), h('div', {}, [
       h('b', { text: name(a.actor) }), ' ' + verb + ' ',

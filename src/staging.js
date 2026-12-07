@@ -19,8 +19,15 @@
 //     Ops call (src/opsync.js). Implement and "Still valid?" use a stand-in for Ops on staging (src/decisions.js,
 //     src/decide.js): "vague" or short items get questions, "sign-in" is a forbidden area, "already fixed" / "page
 //     changed" in the text give those check results.
+//   - POST /__staging/seed-review (CI key or owner): the asset review demo on the Asset Library twin's sample flyer
+//     (REVIEW_DEMO in ./test-people.js): pins, an area, an arrow, a highlight, a cluster, reactions, a question, a
+//     mention, a resolved comment, comments on two versions and the review state "Changes requested".
+//   - "Try it as someone else" from a portal's twin (e.g. staging-assets): an owner's form there posts here first with a
+//     `return` address on a staging-* host, so both twins act as the same test person (src/staging.js test-login).
 //   - A "STAGING · test data" ribbon on every page.
-import { TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
+import { REVIEW_DEMO, TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
+import { cleanAnchor, describeAnchor } from './anchors.js';
+import { STAGING_ORIGIN_RE } from './http.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
 import { ensureSchema } from './schema.js';
 
@@ -239,6 +246,72 @@ export async function withRibbon(res) {
   return new Response(out, { status: res.status, headers });
 }
 
+/** A request from one of the portals' staging twins (https://staging-*.overyondrdev.com, not this host). */
+function stagingTwinOrigin(request) {
+  const origin = request.headers.get('origin') || '';
+  return STAGING_ORIGIN_RE.test(origin) && new URL(origin).host !== new URL(request.url).host;
+}
+/** Where to go after a form: a `return` address on a staging-* host, or this host's own page. Pure. */
+export function returnTo(ret, fallback) {
+  try {
+    const u = new URL(String(ret || ''));
+    return STAGING_ORIGIN_RE.test(u.origin) && u.protocol === 'https:' ? u.toString() : fallback;
+  } catch { return fallback; }
+}
+
+// ------------------------------------------------------------------ the asset review demo
+export const DEMO_ASSETS_BASE = 'https://staging-assets.overyondrdev.com';
+const DEMO_AR = 0.7725; // the sample flyer's pages are 1,236 × 1,600
+
+/** Replace the review demo's comments (only those on its sample asset) with the fictional ones in REVIEW_DEMO. */
+export async function seedReview(env, { assetsBase = DEMO_ASSETS_BASE, nowMs = Date.now() } = {}) {
+  if (!isStaging(env)) throw new Error('not staging');
+  await ensureSchema(env.DB);
+  const base = /^https:\/\/staging-[a-z0-9-]+\.overyondrdev\.com$/.test(assetsBase) ? assetsBase : DEMO_ASSETS_BASE;
+  const D = REVIEW_DEMO;
+  const { results: old } = await env.DB.prepare("SELECT id FROM feedback WHERE project = 'assets' AND asset = ?").bind(D.asset).all();
+  for (const o of old) {
+    await env.DB.batch(['comments', 'votes', 'activity', 'mentions', 'author_notices'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE feedback_id = ?`).bind(o.id))
+      .concat([env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(o.id)]));
+  }
+  await env.DB.prepare("DELETE FROM asset_reviews WHERE project = 'assets' AND asset = ?").bind(D.asset).run();
+  const email = (k) => TEST_PEOPLE[k].email;
+  const url = base + D.path;
+  const ids = {};
+  let n = 0;
+  for (const it of D.items) {
+    n++;
+    const at = new Date(nowMs - (D.items.length - n + 2) * 47 * 60_000).toISOString();
+    const version = it.on ? D[it.on] : null;
+    const anchor = it.on ? cleanAnchor({ surface: D.asset, page: it.page, x: it.x, y: it.y, w: it.w, h: it.h, shape: it.shape, x2: it.x2, y2: it.y2, points: it.points,
+      version, ar: DEMO_AR, label: `Page ${it.page}` }) : null;
+    const carry = (it.carry || []).map((v) => D[v]);
+    const row = await env.DB.prepare(`INSERT INTO feedback (created_at, updated_at, author_email, site, project, asset, asset_label, url, path, page_title, type, priority,
+        status, message, tags, context, anchor_json, anchor_text, anchor_carry) VALUES (?, ?, ?, 'assets', 'assets', ?, ?, ?, ?, ?, ?, 'normal', ?, ?, '[]', '{}', ?, ?, ?) RETURNING id`)
+      .bind(at, at, email(it.by), D.asset, D.label, url, D.path, `${D.label} · Asset Library`, it.type, it.status, it.message,
+        anchor ? JSON.stringify(anchor) : null, anchor ? describeAnchor(anchor) : null, carry.length ? JSON.stringify(carry) : null).first();
+    ids[it.key] = row.id;
+    const stmts = [env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(row.id, email(it.by), 'created', JSON.stringify({ type: it.type, project: 'assets', asset: D.asset, seed: 'review-demo' }), at)];
+    let score = 0;
+    for (const [who, v] of Object.entries(it.reactions || {})) {
+      score += v;
+      stmts.push(env.DB.prepare('INSERT INTO votes (feedback_id, email, value, created_at) VALUES (?, ?, ?, ?)').bind(row.id, email(who), v, at));
+    }
+    (it.replies || []).forEach((r, i) => {
+      const rat = new Date(Date.parse(at) + (i + 1) * 9 * 60_000).toISOString();
+      stmts.push(env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at, kind) VALUES (?, ?, ?, 0, ?, ?)').bind(row.id, email(r.by), r.body, rat, r.kind || null));
+    });
+    for (const m of it.mentions || []) stmts.push(env.DB.prepare('INSERT INTO mentions (feedback_id, email, by_email, comment_id, created_at) VALUES (?, ?, ?, NULL, ?)').bind(row.id, email(m), email(it.by), at));
+    stmts.push(env.DB.prepare('UPDATE feedback SET score = ?, comment_count = ? WHERE id = ?').bind(score, (it.replies || []).length, row.id));
+    await env.DB.batch(stmts);
+  }
+  const rv = D.review;
+  await env.DB.prepare(`INSERT INTO asset_reviews (project, asset, state, summary, version, updated_by, updated_at) VALUES ('assets', ?, ?, ?, ?, ?, ?)`)
+    .bind(D.asset, rv.state, rv.summary, D.v2, email(rv.by), new Date(nowMs - 20 * 60_000).toISOString()).run();
+  return { asset: D.asset, items: D.items.length, ids };
+}
+
 const testCookie = (value, maxAge) => `${TEST_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 
 /**
@@ -257,16 +330,26 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
   if (path === '/__staging/test-login' && method === 'POST') {
     const b = await body();
     const as = String(b.as || '').trim().toLowerCase();
-    const allowed = (await hasCiKey(request, env)) || (sameOrigin(request, url) && !!(await realOwner(request, env)));
+    // An owner may also come from a portal's staging twin (its "Try it as someone else"), with a `return` address there.
+    const allowed = (await hasCiKey(request, env)) || ((sameOrigin(request, url) || stagingTwinOrigin(request)) && !!(await realOwner(request, env)));
     if (!allowed) return json({ error: 'A CI key (X-Staging-Key) or an owner signed in with their own account is required.' }, 403);
     if (!TEST_EMAILS.includes(as)) return json({ error: 'Not a staging test person.', people: TEST_EMAILS }, 400);
     const cookie = testCookie(await mintTestSession(env, as), TEST_SESSION_SECONDS);
-    if (form) return new Response(null, { status: 303, headers: { location: '/admin', 'set-cookie': cookie, 'cache-control': 'no-store' } });
+    if (form) return new Response(null, { status: 303, headers: { location: returnTo(b.return, '/admin'), 'set-cookie': cookie, 'cache-control': 'no-store' } });
     return json({ ok: true, email: as, expires_in: TEST_SESSION_SECONDS }, 200, { 'set-cookie': cookie });
   }
   if (path === '/__staging/test-logout' && method === 'POST') {
-    if (!sameOrigin(request, url) && !(await hasCiKey(request, env))) return json({ error: 'Request blocked.' }, 403);
-    return new Response(null, { status: 303, headers: { location: '/__staging/', 'set-cookie': testCookie('', 0), 'cache-control': 'no-store' } });
+    if (!sameOrigin(request, url) && !stagingTwinOrigin(request) && !(await hasCiKey(request, env))) return json({ error: 'Request blocked.' }, 403);
+    const b = await body();
+    return new Response(null, { status: 303, headers: { location: returnTo(b.return, '/__staging/'), 'set-cookie': testCookie('', 0), 'cache-control': 'no-store' } });
+  }
+  if (path === '/__staging/seed-review' && method === 'POST') {
+    const owner = sameOrigin(request, url) ? await realOwner(request, env) : null;
+    if (!owner && !(await hasCiKey(request, env))) return json({ error: 'Only an owner or a CI key can do this.' }, 403);
+    const b = await body();
+    const r = await seedReview(env, { assetsBase: String(b.assets_base || DEMO_ASSETS_BASE) });
+    if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
+    return json({ ok: true, ...r });
   }
   if (path === '/__staging/reset' && method === 'POST') {
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
@@ -359,6 +442,8 @@ ${owner ? `<h2>Try it as someone else</h2><p>Sign in as one of the fictional tes
 <label for="ev">Event</label><select id="ev" name="event"><option value="verified">Fix verified (live)</option><option value="reverted">Fix reverted</option><option value="rejected">Fix rejected by an owner</option><option value="progress">Implement progress (choose the state)</option></select>
 <label for="st">State</label><select id="st" name="state"><option value="">—</option><option value="building">Building</option><option value="awaiting_approval">Ready for approval</option><option value="publishing">Publishing</option><option value="failed">Failed</option></select><button type="submit">Send</button></form>
 <h2>Sample data</h2><form method="post" action="/__staging/seed"><button type="submit" class="alt">Start again with the sample feedback</button></form>
+<p>The asset review demo on the Asset Library twin (<a href="${DEMO_ASSETS_BASE}${REVIEW_DEMO.path}">${esc(REVIEW_DEMO.label)}</a>): fictional comments, reactions, a question and the review state.</p>
+<form method="post" action="/__staging/seed-review"><button type="submit" class="alt">Start the asset review demo again</button></form>
 <h2>CI keys for the end-to-end tests</h2>
 <p>The automatic tests sign in as the test people with a CI key, kept as the GitHub secret <strong>STAGING_TEST_SESSION_KEY</strong>.</p>
 ${keys.map((k) => `<div class="card row"><span><strong>${esc(k.label)}</strong> · created ${esc(k.created_at.slice(0, 10))} · last used ${esc(k.last_used_at ? k.last_used_at.replace('T', ' ').slice(0, 16) : 'never')}</span><form method="post" action="/__staging/keys"><input type="hidden" name="revoke" value="${esc(k.hash)}"><button type="submit" class="alt">Revoke</button></form></div>`).join('')}

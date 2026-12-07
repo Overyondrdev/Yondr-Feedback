@@ -13,7 +13,9 @@ import { listClientErrors, recordClientErrors } from './client-errors.js';
 import { opsRoles } from './ops-roles.js';
 import { checkItem, decide, OWNER_ONLY } from './decide.js';
 import { cleanAnchor, describeAnchor } from './anchors.js';
-import { portalAccess } from './portals.js';
+import { portalAccess, PORTALS } from './portals.js';
+import { addMentions, avatarOf, carryList, cleanMentions, cleanReview, countDigest, isMentioned, mentionsFor, reactionsFor, readReview, setReaction,
+  validVersion, writeDigest, writeReview } from './review.js';
 
 const TYPES = ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other'];
 const PRIORITIES = ['low', 'normal', 'high', 'critical'];
@@ -125,6 +127,8 @@ async function canSeeVia(env, request, user, isAdmin, id) {
   if (isAdmin) return { fb, via: 'admin' };
   if (fb.author_email === user.email) return { fb, via: 'own' };
   if (request && (await portalAccess(env, request, user, fb.project || fb.site)).seesAll) return { fb, via: 'portal' };
+  // Asset review: someone @mentioned on the thread may read it, reply and react (src/review.js).
+  if (await isMentioned(env, id, user.email)) return { fb, via: 'mention' };
   return null;
 }
 // What a portal's admins and owners may set on items of their portal (never an owner decision).
@@ -172,6 +176,12 @@ async function createFeedback(req, env, user, ctx) {
     if (linked) n++;
   }
   if (n) await soft('attachment count', () => env.DB.prepare('UPDATE feedback SET attachment_count = ? WHERE id = ?').bind(n, id).run());
+  // Asset review: colleagues @mentioned in the comment itself (they may see the thread and get one email).
+  const mentions = cleanMentions(b.mentions, user.email, env.ALLOWED_EMAIL_DOMAINS);
+  if (mentions.length) {
+    const fresh = await soft('mentions', async () => addMentions(env, ctx, await env.DB.prepare('SELECT * FROM feedback WHERE id = ?').bind(id).first(), user.email, mentions, null, clip(b.message, 600)), []);
+    if (fresh.length) await log(env.DB, id, user.email, 'mentioned', { count: fresh.length });
+  }
   await log(env.DB, id, user.email, 'created', { type, priority, screenshots: n, project, ...(asset ? { asset } : {}), ...(topic ? { topic } : {}), ...(anchor ? { anchor: describeAnchor(anchor) } : {}) });
   // Yondr Ops: auto-fix triage (+ an alert if critical). In the background; no personal data (src/ops.js).
   if (env.OPS_INGEST_TOKEN) {
@@ -231,13 +241,18 @@ async function getFeedback(id, env, user, isAdmin, request = null) {
   // Names from the people directory (never needed to show an email address in the threads on an asset).
   const names = await namesFor(env, [...new Set([fb.author_email, ...com.results.map((c) => c.author_email)])]);
   const nameOf = (e) => (e === user.email ? 'You' : e === 'yondr-ops' ? 'Yondr Ops' : names[e]);
+  const [reactions, mentioned] = await Promise.all([reactionsFor(env, [id], user.email), mentionsFor(env, [id])]);
+  const own = fb.author_email === user.email;
   return json({
-    item: { ...row(fb), author_name: nameOf(fb.author_email), mine: fb.author_email === user.email },
+    item: { ...row(fb), author_name: nameOf(fb.author_email), mine: own, author: avatarOf(fb.author_email, names[fb.author_email]),
+      reactions: reactions[id], mentions: mentioned[id] || [], carried: carryList(fb.anchor_carry) },
     attachments: att.results,
-    comments: com.results.map((c) => ({ ...c, author_name: nameOf(c.author_email) })),
+    comments: com.results.map((c) => ({ ...c, author_name: nameOf(c.author_email), author: avatarOf(c.author_email, names[c.author_email]) })),
     // How this person sees the item: 'admin' (feedback tool admin), 'own' (their own), 'portal' (an admin or owner of
     // the portal it belongs to); can_status: may mark it done or reopen it.
-    access: { via: seen.via, can_status: seen.via !== 'own' || (await portalAccess(env, request, user, fb.project || fb.site)).seesAll },
+    // can_resolve: may resolve it (mark done) or reopen it: the portal's admins and owners, and the author for their own.
+    access: { via: seen.via, can_status: seen.via === 'admin' || seen.via === 'portal' || (own && (await portalAccess(env, request, user, fb.project || fb.site)).seesAll),
+      can_resolve: seen.via !== 'mention' },
     votes: isAdmin ? vot.results : vot.results.filter((v) => v.email === user.email),
     activity: isAdmin ? act.results.map((a) => ({ ...a, detail: JSON.parse(a.detail || '{}') })) : [],
   });
@@ -253,10 +268,35 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false)
   const changes = {};
   const own = fb.author_email === user.email;
   // A portal's admins and owners may mark items of their portal done or reopen them (PORTAL_STATUSES), nothing more.
-  const portalManager = !isAdmin && 'status' in b && (seen.via === 'portal' || (own && (await portalAccess(env, req, user, fb.project || fb.site)).seesAll));
+  const portalManager = !isAdmin && ('status' in b || 'anchor' in b || 'carry_to' in b) && (seen.via === 'portal' || (own && (await portalAccess(env, req, user, fb.project || fb.site)).seesAll));
+  // Asset review: the author may resolve their own open comment on a portal's asset, and reopen it once resolved
+  // (src/review.js). Other feedback (about a site or tool) stays with the admins, as before.
+  const assetComment = !!fb.asset && Object.prototype.hasOwnProperty.call(PORTALS, fb.project || fb.site);
+  const ownResolve = own && assetComment && !isAdmin && !portalManager && 'status' in b && ((b.status === 'done' && !CLOSED.includes(fb.status)) || (b.status === 'reviewing' && fb.status === 'done'));
   const editable = isAdmin ? ['status', 'priority', 'type', 'topic', 'assignee', 'tags', 'title', 'message']
-    : [...(own && fb.status === 'new' ? ['message', 'title', 'type', 'priority'] : []), ...(portalManager ? ['status'] : [])];
-  if (!isAdmin && portalManager && !PORTAL_STATUSES.includes(b.status)) return err(403, 'You can mark it done or reopen it.');
+    : [...(own && fb.status === 'new' ? ['message', 'title', 'type', 'priority'] : []), ...(portalManager || ownResolve ? ['status'] : [])];
+  if (!isAdmin && (portalManager || ownResolve) && 'status' in b && !PORTAL_STATUSES.includes(b.status)) return err(403, 'You can mark it done or reopen it.');
+  if (seen.via === 'mention' && 'status' in b) return err(403, 'Only the author and the brand team can resolve this.');
+  // Asset review: place a general comment on the asset (adds an anchor, never rewrites one), or carry a pinned thread
+  // forward to a later version (the anchor stays as it was left). The author, the portal's admins and owners, admins.
+  const placer = isAdmin || portalManager || own;
+  if ('anchor' in b) {
+    if (!placer) return err(403, 'Only the author and the brand team can place this comment.');
+    if (fb.anchor_json) return err(409, 'This comment already has a spot.');
+    const anchor = cleanAnchor(b.anchor);
+    if (!anchor || anchor.surface !== fb.asset) return err(400, 'Choose a spot on this asset.');
+    sets.push('anchor_json = ?', 'anchor_text = ?'); args.push(JSON.stringify(anchor), describeAnchor(anchor));
+    changes.anchor = { from: null, to: describeAnchor(anchor) };
+  }
+  if ('carry_to' in b) {
+    if (!placer) return err(403, 'Only the author and the brand team can carry this comment forward.');
+    if (!fb.anchor_json || !validVersion(b.carry_to)) return err(400, 'Choose a version to carry it to.');
+    let from = null;
+    try { from = JSON.parse(fb.anchor_json).version || null; } catch { from = null; }
+    const next = carryList(fb.anchor_carry, b.carry_to, from);
+    sets.push('anchor_carry = ?'); args.push(JSON.stringify(next));
+    changes.carried = { from: carryList(fb.anchor_carry), to: next };
+  }
   for (const k of editable) {
     if (!(k in b)) continue;
     let v = b[k];
@@ -319,12 +359,13 @@ async function addComment(id, req, env, user, isAdmin, ctx) {
   const internal = isAdmin && b.internal ? 1 : 0;
   // A follow-up question to the author (from anyone but the author; never an internal note).
   const kind = !internal && b.kind === 'question' && fb.author_email !== user.email ? 'question' : null;
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at, kind) VALUES (?, ?, ?, ?, ?, ?)').bind(id, user.email, body, internal, now(), kind),
-    env.DB.prepare('UPDATE feedback SET comment_count = comment_count + 1, updated_at = ? WHERE id = ?').bind(now(), id),
-  ]);
-  await log(env.DB, id, user.email, internal ? 'noted' : kind ? 'asked' : 'commented', seen.via === 'portal' ? { via: 'portal' } : {});
+  const c = await env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at, kind) VALUES (?, ?, ?, ?, ?, ?) RETURNING id').bind(id, user.email, body, internal, now(), kind).first();
+  await env.DB.prepare('UPDATE feedback SET comment_count = comment_count + 1, updated_at = ? WHERE id = ?').bind(now(), id).run();
+  await log(env.DB, id, user.email, internal ? 'noted' : kind ? 'asked' : 'commented', seen.via === 'portal' || seen.via === 'mention' ? { via: seen.via } : {});
   await queueNotice(env, ctx, fb, user.email, 'comment', { body, internal: !!internal, question: !!kind });
+  // Asset review: @mentions in a reply (never in an internal note).
+  const mentions = internal ? [] : cleanMentions(b.mentions, user.email, env.ALLOWED_EMAIL_DOMAINS);
+  if (mentions.length) await soft('mentions', () => addMentions(env, ctx, fb, user.email, mentions, c && c.id, body));
   return getFeedback(id, env, user, isAdmin, req);
 }
 
@@ -425,18 +466,21 @@ async function annotationScope(url, env, user, isAdmin, request) {
   const portal = isAdmin ? { seesAll: false, role: null } : await portalAccess(env, request, user, project);
   return { project, assets, all: isAdmin || portal.seesAll, via: isAdmin ? 'admin' : portal.seesAll ? 'portal' : 'own', role: portal.role };
 }
-async function annotations(url, env, user, isAdmin, request) {
+async function annotations(url, env, user, isAdmin, request, role = null) {
   const s = await annotationScope(url, env, user, isAdmin, request);
   if (s.error) return s.error;
   const where = [`COALESCE(f.project, f.site) = ?`, `f.asset IN (${s.assets.map(() => '?').join(',')})`];
   const args = [s.project, ...s.assets];
-  if (!s.all) { where.push('f.author_email = ?'); args.push(user.email); }
+  // Everyone else: their own, and threads they were @mentioned in (asset review).
+  if (!s.all) { where.push('(f.author_email = ? OR f.id IN (SELECT m.feedback_id FROM mentions m WHERE m.email = ?))'); args.push(user.email, user.email); }
   const { results } = await env.DB.prepare(`SELECT f.*,
       (SELECT COUNT(*) FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0) AS replies,
       (SELECT c.kind || '|' || c.author_email FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0 ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_reply
     FROM feedback f WHERE ${where.join(' AND ')} ORDER BY f.created_at ASC, f.id ASC LIMIT 500`).bind(...args).all();
-  const names = await namesFor(env, [...new Set(results.map((r) => r.author_email))]);
-  return json({ scope: s.all ? 'all' : 'own', via: s.via, can_manage: s.all, items: results.map((r) => {
+  const names = await namesFor(env, [...new Set([user.email, ...results.map((r) => r.author_email)])]);
+  const ids = results.map((r) => r.id);
+  const [reactions, mentioned] = await Promise.all([reactionsFor(env, ids, user.email), mentionsFor(env, ids)]);
+  const items = results.map((r) => {
     const [lastKind, lastBy] = String(r.last_reply || '').split('|');
     let anchor = null;
     try { anchor = r.anchor_json ? JSON.parse(r.anchor_json) : null; } catch { anchor = null; }
@@ -450,8 +494,63 @@ async function annotations(url, env, user, isAdmin, request) {
       awaiting_author: lastKind === 'question' && lastBy !== r.author_email,
       mine: r.author_email === user.email,
       author_name: r.author_email === user.email ? 'You' : names[r.author_email],
+      // Asset review (src/review.js): the avatar, Agree / Disagree, who was @mentioned, versions it was carried to.
+      author: avatarOf(r.author_email, names[r.author_email]),
+      reactions: reactions[r.id],
+      mentions: mentioned[r.id] || [],
+      carried: carryList(r.anchor_carry),
+      mentioned_me: r.author_email !== user.email && !s.all,
     };
-  }) });
+  });
+  // One asset: its review state for everyone; the digest of open comments only for those who see all of them.
+  const one = s.assets.length === 1 ? s.assets[0] : null;
+  const review = one ? await readReview(env, s.project, one, s.all) : null;
+  const digest = one && s.all ? { ...countDigest(items), ai: review && review.digest ? review.digest.ai || null : null, at: review ? review.digest_at : null } : null;
+  return json({ scope: s.all ? 'all' : 'own', via: s.via, can_manage: s.all, can_decide: role === 'owner', is_admin: isAdmin, review, digest,
+    me: { name: names[user.email], ...avatarOf(user.email, names[user.email]) }, items });
+}
+
+// ------------------------------------------------------------ asset review (src/review.js)
+// POST feedback/:id/reaction { value: 1 | -1 | 0 }  Agree / Disagree / take it back: anyone who can see the item.
+async function react(id, req, env, user, isAdmin) {
+  const seen = await canSeeVia(env, req, user, isAdmin, id);
+  if (!seen) return err(404, 'Not found');
+  const b = await req.json().catch(() => ({}));
+  if (![1, -1, 0].includes(b.value)) return err(400, 'Send { value: 1 | -1 | 0 }.');
+  const reactions = await setReaction(env, id, user.email, b.value);
+  await log(env.DB, id, user.email, 'reacted', { value: b.value, ...(seen.via !== 'admin' && seen.via !== 'own' ? { via: seen.via } : {}) });
+  return json({ id, reactions });
+}
+// GET reviews?project=&asset=   the asset's review state (everyone) and, for those who see everything, the digest.
+// POST reviews { project, asset, state, summary?, version? }   admins, and the portal's admins and owners.
+// POST reviews/digest { project, asset }   the digest again, with an AI sentence (same people).
+async function reviews(req, env, user, isAdmin, sub) {
+  const b = req.method === 'POST' ? await req.json().catch(() => ({})) : null;
+  const u = new URL(req.url);
+  const q = b ? new URLSearchParams({ project: String(b.project || ''), asset: String(b.asset || '') }) : u.searchParams;
+  const s = await annotationScope({ searchParams: q }, env, user, isAdmin, req);
+  if (s.error) return s.error;
+  if (s.assets.length !== 1) return err(400, 'One asset at a time.');
+  const asset = s.assets[0];
+  if (req.method === 'GET' && !sub) return json({ review: await readReview(env, s.project, asset, s.all), can_set: s.all });
+  if (req.method !== 'POST') return err(405, 'Method not allowed');
+  if (!s.all) return err(403, 'Only the brand team can change the review state.');
+  if (sub === 'digest') {
+    const { results } = await env.DB.prepare(`SELECT f.*, (SELECT c.kind || '|' || c.author_email FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0 ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_reply
+      FROM feedback f WHERE COALESCE(f.project, f.site) = ? AND f.asset = ? LIMIT 500`).bind(s.project, asset).all();
+    const items = results.map((r) => {
+      let anchor = null;
+      try { anchor = r.anchor_json ? JSON.parse(r.anchor_json) : null; } catch { anchor = null; }
+      const [k, by] = String(r.last_reply || '').split('|');
+      return { status: r.status, type: r.type, message: r.message, anchor, awaiting_author: k === 'question' && by !== r.author_email };
+    });
+    return json({ digest: await writeDigest(env, s.project, asset, items) });
+  }
+  if (sub) return err(404, 'Not found');
+  const clean = cleanReview(b);
+  if (clean.error) return err(400, clean.error);
+  await writeReview(env, user, s.project, asset, clean);
+  return json({ review: await readReview(env, s.project, asset, true), can_set: true });
 }
 async function annotationCounts(url, env, user, isAdmin, request) {
   const s = await annotationScope(url, env, user, isAdmin, request);
@@ -611,8 +710,9 @@ async function route(request, env, url, user, ctx, role, seg) {
   if (seg[0] === 'me' && seg.length === 1) return me(request, env, user, role);
   if (seg[0] === 'settings' && seg.length === 1) return adminOnly(() => settingsRoute(request, env, user, role));
   if (seg[0] === 'feedback' && seg[1] === 'page' && seg.length === 2 && m === 'GET') return pageFeedback(url, env, user);
-  if (seg[0] === 'annotations' && seg.length === 1 && m === 'GET') return annotations(url, env, user, isAdmin, request);
+  if (seg[0] === 'annotations' && seg.length === 1 && m === 'GET') return annotations(url, env, user, isAdmin, request, role);
   if (seg[0] === 'annotations' && seg[1] === 'counts' && seg.length === 2 && m === 'GET') return annotationCounts(url, env, user, isAdmin, request);
+  if (seg[0] === 'reviews' && seg.length <= 2) return reviews(request, env, user, isAdmin, seg[1] || null);
   if (seg[0] === 'feedback' && seg.length === 1) {
     if (m === 'GET') return listFeedback(url, env, user, isAdmin);
     if (m === 'POST') return createFeedback(request, env, user, ctx);
@@ -627,6 +727,7 @@ async function route(request, env, url, user, ctx, role, seg) {
     }
     if (seg[2] === 'comments' && m === 'POST') return addComment(id, request, env, user, isAdmin, ctx);
     if (seg[2] === 'vote' && m === 'POST') return vote(id, request, env, user, isAdmin);
+    if (seg[2] === 'reaction' && seg.length === 3 && m === 'POST') return react(id, request, env, user, isAdmin);
     // Owner decisions: Implement / Deny / Later / Reject / Reopen (owners only; src/decide.js).
     if (seg[2] === 'decision' && seg.length === 3 && m === 'POST') {
       if (role !== 'owner') return err(403, 'Only an owner can decide what happens to feedback.');

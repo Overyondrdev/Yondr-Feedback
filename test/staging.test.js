@@ -132,3 +132,31 @@ test('staging emails go to the Outbox; the Ops simulator uses the real code; rib
   const page = await req('/__staging/test-page', { headers: await asTest(STAFF) });
   assert.match(page.text, /data-project="staging-test"/);
 });
+
+test('the asset review demo: fictional comments on the sample flyer, with reactions, a question, a mention and the review state', async () => {
+  assert.equal((await req('/__staging/seed-review', { method: 'POST', body: {} })).status, 403);
+  const r = await req('/__staging/seed-review', { method: 'POST', headers: { 'x-staging-key': CI_KEY }, body: {} });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.items, 11);
+  // Again: replaced, not doubled.
+  await req('/__staging/seed-review', { method: 'POST', headers: { 'x-staging-key': CI_KEY }, body: {} });
+  const rows = env.DB.sqlite.prepare("SELECT * FROM feedback WHERE asset = 'smprevdemo'").all();
+  assert.equal(rows.length, 11);
+  assert.ok(rows.every((x) => x.url === 'https://staging-assets.overyondrdev.com/a/smprevdemo'));
+  assert.equal(rows.filter((x) => x.anchor_json).length, 10);
+  assert.equal(rows.filter((x) => x.status === 'done').length, 1);
+  assert.ok(rows.some((x) => JSON.parse(x.anchor_json || '{}').shape === 'arrow'));
+  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemo'").get().state, 'changes_requested');
+  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM mentions').get().n, 1);
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM comments WHERE kind = 'question'").get().n, 1);
+});
+
+test('try it as someone else from a portal twin: an owner\'s form may come from staging-*; the return address stays on staging', async () => {
+  const { returnTo } = await import('../src/staging.js');
+  assert.equal(returnTo('https://staging-assets.overyondrdev.com/__staging/continue?as=x', '/admin'), 'https://staging-assets.overyondrdev.com/__staging/continue?as=x');
+  assert.equal(returnTo('https://assets.overyondrdev.com/', '/admin'), '/admin');
+  assert.equal(returnTo('https://evil.example/', '/admin'), '/admin');
+  // Without a real owner session, a staging-* origin is still refused.
+  const r = await req('/__staging/test-login', { method: 'POST', headers: { origin: 'https://staging-assets.overyondrdev.com' }, body: { as: STAFF } });
+  assert.equal(r.status, 403);
+});
