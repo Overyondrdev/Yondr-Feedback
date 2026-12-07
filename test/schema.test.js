@@ -12,7 +12,10 @@ test('upgrading the existing database is additive, idempotent and backfills proj
   await applySchema(db); // second run (another isolate, or the next deploy) changes nothing and doesn't fail
   const after = columns(db);
   assert.deepEqual(after.slice(0, before.length), before, 'existing columns untouched');
-  for (const [, col] of ADDED_COLUMNS) assert.equal(after.filter((c) => c === col).length, 1, col);
+  for (const [table, col] of ADDED_COLUMNS) {
+    const cols = db.sqlite.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+    assert.equal(cols.filter((c) => c === col).length, 1, `${table}.${col}`);
+  }
   const rows = db.sqlite.prepare('SELECT site, project, asset, asset_label, message FROM feedback ORDER BY id').all();
   assert.deepEqual(rows.map((r) => [r.site, r.project, r.asset, r.asset_label]), [['v1', 'v1', null, null], ['v2', 'v2', null, null], ['portal', 'portal', null, null]]);
   const idx = db.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);

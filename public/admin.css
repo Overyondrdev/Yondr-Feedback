@@ -346,3 +346,8 @@ textarea.input { width: 100%; resize: vertical; min-height: 84px; }
   .decide .btn { flex: 1 1 calc(50% - 8px); }
   .vhead .btn { margin-left: 0; }
 }
+/* Pinned comments: the page drawn to scale with the spot (README "Comments pinned to an asset"). */
+.spot-row { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.spot-thumb { position: relative; display: inline-block; flex: none; background: var(--paper, #fafbf7); border: 1.5px solid #d3d6c8; border-radius: 6px; overflow: hidden; }
+.spot-dot { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: #1c300b; box-shadow: 0 0 0 2px #daff6b; }
+.spot-area { position: absolute; border: 2px dashed #1c300b; background: rgb(218 255 107 / .3); }

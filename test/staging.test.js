@@ -59,6 +59,14 @@ test('the wrangler config passes the staging rules; the rules catch production w
   assert.match(p, /production vars must not contain STAGING/);
   assert.match(p, /production KV namespace/);
   assert.match(p, /must not contain OPS_INGEST_TOKEN/);
+  // Staging asks only the portals' staging twins; production never a staging twin.
+  assert.ok(cfg.env.staging.services.every((x) => x.service.endsWith('-staging')));
+  const crossed = structuredClone(cfg);
+  crossed.env.staging.services = [{ binding: 'ASSET_LIBRARY', service: 'yondr-asset-library' }];
+  crossed.services = [{ binding: 'ASSET_LIBRARY', service: 'yondr-asset-library-staging' }];
+  const q = stagingProblems(crossed).join('\n');
+  assert.match(q, /may only bind staging Workers \(yondr-asset-library\)/);
+  assert.match(q, /production must not bind the staging Worker/);
 });
 
 test('production: /__staging/ is a 404 and a test session is not a sign-in', async () => {
@@ -95,7 +103,7 @@ test('reset: empties data and screenshots, recreates the admins, seeds sample it
   assert.equal(r.data.items, 5);
   assert.equal(env.SHOTS.map.size, 0);
   assert.deepEqual(env.DB.sqlite.prepare('SELECT email, role FROM admins ORDER BY email').all().map((x) => ({ ...x })),
-    [{ email: 'ada.owner@overyondr.com', role: 'owner' }, { email: 'ben.admin@overyondr.com', role: 'admin' }]);
+    [{ email: 'ada.owner@overyondr.com', role: 'owner' }, { email: 'ben.admin@overyondr.com', role: 'admin' }, { email: 'oscar.owner@overyondr.com', role: 'owner' }]);
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM settings').get().n, 0);
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM staging_test_keys').get().n, 1, 'CI keys survive');
 });

@@ -20,6 +20,11 @@
   ],
   // Workers AI for the admin's "Themes & summary".
   "ai": { "binding": "AI" },
+  // Pinned comments: who sees everyone's comments on a portal's assets is asked of that portal, as the person
+  // (src/portals.js: GET /api/ops/my-role with only their own session cookie; no token). Production portals only.
+  "services": [
+    { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library" }
+  ],
   "vars": {
     // Yondr Google sign-in (auth.overyondrdev.com): public key of the shared session cookie. Safe to commit.
     "YONDR_AUTH_PUBLIC_JWK": "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"BpCjLJMykOsJbtPTm63rdbw2BzRUTNTz3jj9LWqK6AM\",\"y\":\"RyW0y7Dki1BQ6GnYdD-4FPovGYfoaMmDgr21lNU7xXQ\",\"kid\":\"yondr-2026-11-26-a3a7e6\"}",
@@ -58,7 +63,11 @@
       "kv_namespaces": [
         { "binding": "SHOTS", "id": "e551231abf554517b9ed150f90494b1d" }
       ],
-      "ai": { "binding": "AI" }
+      "ai": { "binding": "AI" },
+      // The portals' STAGING twins only (scripts/staging-rules.mjs): staging never asks a live portal.
+      "services": [
+        { "binding": "ASSET_LIBRARY", "service": "yondr-asset-library-staging" }
+      ]
     }
   }
 }

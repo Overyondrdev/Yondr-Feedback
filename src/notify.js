@@ -29,6 +29,14 @@ export function emailMode(env) {
   return env.RESEND_API_KEY ? 'resend' : 'off';
 }
 
+/** The page a pinned comment was left on, with ?comment=<id> (opens it with the pin highlighted). */
+export function commentLink(item) {
+  const u = new URL(item.url);
+  u.hash = '';
+  u.searchParams.set('comment', String(item.id));
+  return u.toString();
+}
+
 const clip = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 
 /** Is this person getting emails? No row = yes. */
@@ -58,7 +66,7 @@ export function isNews(item, actor, kind, detail = {}) {
 export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { flush = true } = {}) {
   try {
     if (emailMode(env) === 'off' || !isNews(item, actor, kind, detail)) return false;
-    const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team' } : { from: detail.from, to: detail.to };
+    const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team', ...(detail.question ? { question: true } : {}) } : { from: detail.from, to: detail.to };
     await env.DB.prepare('INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .bind(item.id, item.author_email, kind, JSON.stringify(d), new Date().toISOString()).run();
     if (!flush) return true;
@@ -85,6 +93,7 @@ export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
     : last && last.detail.to === 'already_fixed' ? `Your feedback #${item.id} was already fixed — thanks!` : null;
   const subject = kindTo && status ? kindTo
     : status && !comments.length ? `Your feedback #${item.id} is now ${status.to}`
+    : comments.length && !status && comments.some((c) => c.detail.question) ? `A question about your feedback #${item.id}`
     : comments.length && !status ? `New reply on your feedback #${item.id}`
     : `Updates on your feedback #${item.id}`;
   const where = PROJECTS[item.project || item.site] || item.project || item.site || 'a Yondr site';
@@ -98,10 +107,11 @@ export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
   if (status) lines.push(`Status: ${status.from} → ${status.to}`);
   for (const c of comments) {
     const who = c.detail.by === 'yondr-ops' ? 'Yondr Ops (automatic)' : 'The team';
-    lines.push(`${who} replied (${dateFmt(c.created_at)}):`, `  ${c.detail.body}`);
+    lines.push(`${who} ${c.detail.question ? 'asked you a question' : 'replied'} (${dateFmt(c.created_at)}):`, `  ${c.detail.body}`);
   }
   lines.push('',
-    item.url ? `To reply, open ${item.url} and choose Give feedback → My feedback.` : 'To reply, open the feedback panel on the page and choose My feedback.',
+    item.anchor_json && /^https:\/\//.test(item.url || '') ? `To reply, open ${commentLink(item)} (it opens with your comment highlighted on the asset).`
+      : item.url ? `To reply, open ${item.url} and choose Give feedback → My feedback.` : 'To reply, open the feedback panel on the page and choose My feedback.',
     '',
     'You get this because "Email me about my feedback" is on. You can turn it off in the feedback panel under My feedback.',
     '— Yondr Feedback');
