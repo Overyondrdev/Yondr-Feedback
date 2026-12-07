@@ -39,7 +39,8 @@ export const REJECT_REPLY = {
 export const DENY_REPLY = 'Thanks for this. We’ve looked at it carefully and decided not to go ahead with it.';
 // Ops states that mean the item is being built, and what the item's status becomes for each.
 export const BUILDING = ['queued', 'building', 'awaiting_approval', 'publishing', 'under_way'];
-export const PROGRESS_STATES = ['queued', 'building', 'awaiting_approval', 'publishing', 'failed', 'cancelled', 'with_team'];
+// "live" is Ops confirming a verified fix it already reported (event "verified" makes the item live; see applyProgress).
+export const PROGRESS_STATES = ['queued', 'building', 'awaiting_approval', 'publishing', 'failed', 'cancelled', 'with_team', 'live'];
 export const PROMPT_STATES = ['questions', 'forbidden', 'no_workflow', 'needs_workflow_update', 'no_repo', 'switched_off', 'changed'];
 
 const clip = (s, n) => String(s ?? '').replace(/[\u0000-\u0008\u000b-\u001f]/g, '').trim().slice(0, n);

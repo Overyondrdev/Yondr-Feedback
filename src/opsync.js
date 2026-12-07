@@ -7,6 +7,8 @@
 //                          reverted / rejected → back to In review with a comment. An item an admin marked Won't do keeps
 //                          that status and gets an internal note instead. Once per fix and event (ops_syncs); logged in
 //                          the activity trail with the actor "yondr-ops"; the author gets the usual email.
+//                          { ..., event: progress, state } where an Implement stands (src/decide.js applyProgress);
+//                          state "live" only confirms a verified fix (it never makes an item live by itself).
 //   POST /api/ops/notify   sends author emails that were waiting for their hour (src/notify.js), from Ops' 5-minute run.
 // Changes made here are never reported back to Ops (no loop).
 import { formatUtc, queueNotice, flushNotices } from './notify.js';
@@ -14,6 +16,7 @@ import { applyProgress, applyValidity } from './decide.js';
 import { PROGRESS_STATES } from './decisions.js';
 
 export const OPS_ACTOR = 'yondr-ops';
+const parseJson = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
 export const OPS_ROUTES = new Set(['POST /api/ops/autofix', 'POST /api/ops/notify']);
 export const EVENTS = ['verified', 'reverted', 'rejected', 'progress', 'validity'];
 // An item an owner closed (Denied, Later, Rejected, Already fixed) keeps its status; a note goes to the team instead.
@@ -94,10 +97,12 @@ export async function applyOpsEvent(env, ctx, body) {
   if (!claim.meta || !claim.meta.changes) return { status: 200, body: { ok: true, duplicate: true, status: item.status } };
   const fx = opsEffect(item, e.event, { liveSince: e.live_since, autofixId: e.autofix_id });
   const stmts = [];
-  // An owner's Implement: the item shows Live / Undone / Not accepted.
+  // An owner's Implement: the item shows Live / Undone / Not accepted. implement_state is the one source; the copy in
+  // implement_json.state moves with it, so the two never disagree (7 Dec 2026: it stayed "publishing").
   if (item.implement_state) {
     const st = { verified: 'live', reverted: 'reverted', rejected: 'rejected' }[e.event];
-    stmts.push(db.prepare('UPDATE feedback SET implement_state = ? WHERE id = ?').bind(st, item.id));
+    const info = { ...(parseJson(item.implement_json) || {}), state: st, updated_at: now };
+    stmts.push(db.prepare('UPDATE feedback SET implement_state = ?, implement_json = ? WHERE id = ?').bind(st, JSON.stringify(info), item.id));
   }
   if (fx.status) stmts.push(db.prepare('UPDATE feedback SET status = ?, updated_at = ? WHERE id = ?').bind(fx.status, now, item.id));
   stmts.push(

@@ -5,7 +5,8 @@
 //                   back), Changed / Can't tell / Still valid only flag it. Used on demand, by Implement and by Ops'
 //                   daily check (src/opsync.js, event "validity").
 //   applyProgress() Ops' progress of an Implement (event "progress"): Queued → Building → Ready for your approval →
-//                   Publishing; Failed and "with the team" make the item Planned (a person takes it).
+//                   Publishing; Failed and "with the team" make the item Planned (a person takes it). "live" only
+//                   confirms a verified fix (and heals a stale implement_json.state).
 import { callImplement, decisionEffect, implementPayload, OWNER_STATUSES, PROMPT_STATES, statusForImplement, validDecision } from './decisions.js';
 import { notifyOps, OPS_URL, opsPayload, redact } from './ops.js';
 import { queueNotice } from './notify.js';
@@ -176,8 +177,16 @@ async function implement(env, ctx, item, att, d, user) {
 
 /** Ops' progress of an Implement or a triaged fix (event "progress"). Returns { status, body }. */
 export async function applyProgress(env, ctx, item, e) {
-  if (item.implement_state === e.state) return { status: 200, body: { ok: true, duplicate: true, status: item.status } };
   const prev = parse(item.implement_json) || {};
+  if (item.implement_state === e.state) {
+    // Already there. Heal a stale copy in implement_json (an item went live while it said "publishing", 7 Dec 2026).
+    if (item.implement_json && prev.state !== e.state) {
+      await env.DB.prepare('UPDATE feedback SET implement_json = ? WHERE id = ?').bind(JSON.stringify({ ...prev, state: e.state, updated_at: nowIso() }), item.id).run();
+    }
+    return { status: 200, body: { ok: true, duplicate: true, status: item.status } };
+  }
+  // "live" only confirms the "verified" event (which sets Done and the comment); it never makes an item live by itself.
+  if (e.state === 'live') return { status: 200, body: { ok: true, duplicate: true, ignored: true, status: item.status } };
   const info = { ...prev, state: e.state, autofix_id: e.autofix_id || prev.autofix_id || null, issue_url: e.issue_url || prev.issue_url || null,
     pr_url: e.pr_url || prev.pr_url || null, message: e.message || null, kind: e.kind || prev.kind || null, updated_at: nowIso() };
   // Being built by an owner's Implement: Failed / with the team → Planned (a person takes it).

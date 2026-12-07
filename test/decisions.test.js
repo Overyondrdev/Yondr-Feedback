@@ -187,6 +187,11 @@ test('implement: progress from Ops; failed → Planned with a note; verified →
   d = await item(id);
   assert.deepEqual([d.item.status, d.item.implement_state], ['done', 'live']);
   assert.match(d.comments.at(-1).body, /built automatically and live since 4 Dec 2026/);
+  // One source: the stored implement_json.state moves with implement_state (it stayed "publishing", 7 Dec 2026).
+  const raw = async (fid) => JSON.parse((await env.DB.prepare('SELECT implement_json FROM feedback WHERE id = ?').bind(fid).first()).implement_json);
+  assert.equal((await raw(id)).state, 'live');
+  assert.equal(d.item.implement.state, 'live');
+  assert.equal((await ev({ event: 'progress', state: 'live' })).status, 200, 'Ops confirming live is accepted');
   const id2 = await newItem({ message: 'Another clear request about the footer links colour on the about page' });
   opsAnswer = () => ({ ok: true, state: 'building', autofix_id: 42 });
   await decide(id2, { action: 'implement' });
@@ -260,4 +265,31 @@ test('implement: the check said fixed → Already fixed, no build; changed → t
   opsAnswer = () => ({ ok: true, state: 'already_fixed', message: 'This looks already fixed.', validity: { result: 'fixed', summary: 'Fixed in #3.', evidence: [], checked_at: '2026-12-04T10:00:00Z' } });
   const f = await decide(id2, { action: 'implement' });
   assert.equal(f.data.item.status, 'already_fixed');
+});
+
+test('implement: a stale implement_json.state is healed by Ops confirming live; live never makes an item live by itself', async () => {
+  await setup();
+  const id = await newItem();
+  opsAnswer = () => ({ ok: true, state: 'queued', autofix_id: 70 });
+  await decide(id, { action: 'implement' });
+  const ev = (body) => call('/api/ops/autofix', { method: 'POST', as: null, body: { feedback_id: id, autofix_id: 70, ...body }, headers: { 'x-ops-token': TOKEN, origin: 'https://ops.overyondrdev.com' } });
+  const raw = async () => JSON.parse((await env.DB.prepare('SELECT implement_json FROM feedback WHERE id = ?').bind(id).first()).implement_json);
+  await ev({ event: 'progress', state: 'publishing' });
+  // Ops says live before the verified event: nothing changes.
+  const early = await ev({ event: 'progress', state: 'live' });
+  assert.equal(early.data.ignored, true);
+  let d = await item(id);
+  assert.deepEqual([d.item.status, d.item.implement_state], ['implementing', 'publishing']);
+  // The state before the fix (item 86): implement_state live, implement_json.state still publishing.
+  await env.DB.prepare("UPDATE feedback SET status = 'done', implement_state = 'live' WHERE id = ?").bind(id).run();
+  assert.equal((await raw()).state, 'publishing');
+  d = await item(id);
+  assert.equal(d.item.implement.state, 'live', 'the API shows the one source even before healing');
+  const r = await ev({ event: 'progress', state: 'live' });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.duplicate, true);
+  assert.equal((await raw()).state, 'live', 'healed');
+  assert.equal((await raw()).autofix_id, 70, 'the rest of implement_json is kept');
+  d = await item(id);
+  assert.equal(d.item.status, 'done');
 });

@@ -939,6 +939,7 @@
       box.appendChild(h('div', { class: 'busy', role: 'status' }, [h('span', { class: 'spinner small', 'aria-hidden': 'true' }), S.busy]));
       return box;
     }
+    // implement_state is the one source of the step shown; implement (implement_json) only adds links and messages.
     var state = i.implement_state, info = i.implement || {};
     var inSteps = STEPS.some(function (x) { return x[0] === state; });
     var building = i.status === 'implementing';
