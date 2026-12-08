@@ -124,7 +124,7 @@ export const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     feedback_id INTEGER NOT NULL,
     recipient TEXT NOT NULL,
-    kind TEXT NOT NULL,                  -- status | comment
+    kind TEXT NOT NULL,                  -- status | comment | mention | assigned (asset review: recipient = the person mentioned or assigned)
     detail TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     sent_at TEXT,
@@ -139,6 +139,64 @@ export const SCHEMA = [
     feedback_id INTEGER NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (autofix_id, event)
+  )`,
+  // Asset review (2026-12, src/review.js; README "Asset review"): people @mentioned in a thread. A mention lets that
+  // person see and reply to the thread and sends them one email (src/notify.js, kind 'mention').
+  `CREATE TABLE IF NOT EXISTS mentions (
+    feedback_id INTEGER NOT NULL,
+    email TEXT NOT NULL,
+    by_email TEXT NOT NULL,
+    comment_id INTEGER,                  -- the reply that mentioned them; NULL = mentioned in the comment itself
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (feedback_id, email)
+  )`,
+  `CREATE INDEX IF NOT EXISTS mentions_email ON mentions(email, feedback_id)`,
+  // The review state of one asset (2026-12, src/review.js): in_review | changes_requested | approved, a short summary
+  // and the version it applies to; digest_json = the latest digest of its open comments (counts, and an AI line).
+  `CREATE TABLE IF NOT EXISTS asset_reviews (
+    project TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    state TEXT NOT NULL,                 -- in_review | changes_requested | approved | published (frozen; src/workflow.js)
+    summary TEXT,
+    version TEXT,
+    updated_by TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    digest_json TEXT,
+    digest_at TEXT,
+    PRIMARY KEY (project, asset)
+  )`,
+  // Review rounds (2026-12, owner's second review: "we need a system that scales"; src/rounds.js): one round per asset
+  // version, numbered; asset_reviews stays the asset's current state and the current round mirrors it.
+  `CREATE TABLE IF NOT EXISTS review_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    version TEXT,
+    state TEXT NOT NULL,                 -- in_review | changes_requested | approved | published
+    due_at TEXT,                         -- YYYY-MM-DD, optional
+    require_reviewers INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT,
+    closed_at TEXT,
+    outcome TEXT,
+    UNIQUE (project, asset, number)
+  )`,
+  // A round's named reviewers and their decision (pending | approved | changes_requested).
+  `CREATE TABLE IF NOT EXISTS round_reviewers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id INTEGER NOT NULL,
+    email TEXT NOT NULL,
+    decision TEXT NOT NULL DEFAULT 'pending',
+    note TEXT,
+    added_by TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    decided_at TEXT,
+    reminded_at TEXT,
+    UNIQUE (round_id, email)
   )`,
 ];
 
@@ -187,6 +245,22 @@ export const ADDED_COLUMNS = [
   ['feedback', 'anchor_text', 'TEXT'],
   // comments.kind: 'question' = a follow-up question to the author (shown as "Question"); NULL = a reply.
   ['comments', 'kind', 'TEXT'],
+  // Asset review (2026-12): anchor_carry = JSON array of later asset versions a pinned thread was carried forward to
+  // ("still applies to v2"); the anchor itself is never rewritten. NULL = only the version it was left on.
+  ['feedback', 'anchor_carry', 'TEXT'],
+  // Asset review, the review record (2026-12, src/workflow.js): who approved and when; Publish freezes it with who
+  // published, when, which version, and how many comments were still open ("Publish anyway" = publish_forced 1).
+  ['asset_reviews', 'approved_by', 'TEXT'],
+  ['asset_reviews', 'approved_at', 'TEXT'],
+  ['asset_reviews', 'published_by', 'TEXT'],
+  ['asset_reviews', 'published_at', 'TEXT'],
+  ['asset_reviews', 'published_version', 'TEXT'],
+  ['asset_reviews', 'publish_forced', 'INTEGER'],
+  ['asset_reviews', 'open_at_publish', 'INTEGER'],
+  // Emails that scale (2026-12): a person may take a daily digest of asset comments instead of one email per comment
+  // (digest = 1), sent at most once a day (digest_sent_at).
+  ['notify_prefs', 'digest', 'INTEGER'],
+  ['notify_prefs', 'digest_sent_at', 'TEXT'],
 ];
 
 // Run after the columns exist.
@@ -194,6 +268,7 @@ export const AFTER = [
   `CREATE INDEX IF NOT EXISTS feedback_project ON feedback(project, created_at)`,
   `CREATE INDEX IF NOT EXISTS feedback_asset ON feedback(project, asset)`,
   `CREATE INDEX IF NOT EXISTS feedback_remind ON feedback(status, remind_on)`,
+  `CREATE INDEX IF NOT EXISTS round_reviewers_email ON round_reviewers(email, decision)`,
   // Backfill: before `project` existed, `site` (v1 | v2 | portal) said which website the feedback was about.
   // Also catches rows the old website Worker writes during the switch-over.
   `UPDATE feedback SET project = site WHERE project IS NULL`,

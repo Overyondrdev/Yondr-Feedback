@@ -3,8 +3,15 @@
 //                    staff the widget's "On this page" tab shows everyone's feedback on the same page or item: title,
 //                          message, type, status, votes and the author's name from the people directory (never an email
 //                          address), and staff can +1 an item instead of sending the same thing again.
+//   review_visibility_<portal>  everyone (default) every signed-in person sees every comment on that portal's assets
+//                    (asset review; owner's decision, 7 Dec 2026: "for now … allow everyone to see everyones comments
+//                    and feedback. We will create a hierarchy later"); own: the portal's admins and owners see all,
+//                    everyone else their own, threads they were mentioned in and comments assigned to them.
+import { PORTALS } from './portals.js';
+
 export const SETTINGS = {
   page_visibility: { values: ['own', 'staff'], default: 'own' },
+  ...Object.fromEntries(Object.keys(PORTALS).map((p) => [`review_visibility_${p}`, { values: ['everyone', 'own'], default: 'everyone' }])),
 };
 
 /** All settings, with defaults for the ones never set. */

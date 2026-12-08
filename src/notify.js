@@ -11,12 +11,13 @@
 // hour to pass are sent by a later flush: any later API request (at most once a minute per isolate) and Yondr Ops'
 // 5-minute run (POST /api/ops/notify, src/opsync.js). The Worker has no cron of its own (the account's cron slots are used up).
 import { isStaging, outboxSend } from './staging.js';
+import { remindDue } from './rounds.js';
 
 export const WINDOW_MS = 60 * 60_000;         // one email per item per hour
 export const EXPIRE_MS = 3 * 24 * 60 * 60_000; // news older than 3 days that never went out is dropped
 export const FROM = 'feedback@overyondrdev.com';
 export const FROM_NAME = 'Yondr Feedback';
-const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', done: 'Done', wont_do: 'Won’t do', later: 'Later',
   implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
 // Owner decisions that are not news for the author: parking an item (Later) and starting to build it (owner's rule,
 // 4 Dec 2026: "Later sends nothing"; the author hears when it is live).
@@ -44,6 +45,15 @@ export async function emailMe(db, email) {
   const r = await db.prepare('SELECT email_me FROM notify_prefs WHERE email = ?').bind(email).first();
   return !r || r.email_me !== 0;
 }
+/** Daily digest instead of one email per comment (asset review; owner's second review, 8 Dec 2026)? No row = no. */
+export async function digestMe(db, email) {
+  const r = await db.prepare('SELECT digest FROM notify_prefs WHERE email = ?').bind(email).first().catch(() => null);
+  return !!(r && r.digest === 1);
+}
+export async function setDigest(db, email, on) {
+  await db.prepare(`INSERT INTO notify_prefs (email, email_me, digest, updated_at) VALUES (?, 1, ?, ?)
+    ON CONFLICT(email) DO UPDATE SET digest = excluded.digest, updated_at = excluded.updated_at`).bind(email, on ? 1 : 0, new Date().toISOString()).run();
+}
 export async function setEmailMe(db, email, on) {
   await db.prepare(`INSERT INTO notify_prefs (email, email_me, updated_at) VALUES (?, ?, ?)
     ON CONFLICT(email) DO UPDATE SET email_me = excluded.email_me, updated_at = excluded.updated_at`).bind(email, on ? 1 : 0, new Date().toISOString()).run();
@@ -55,6 +65,8 @@ export async function setEmailMe(db, email, on) {
  * @param kind  'status' (detail { from, to }) | 'comment' (detail { body, internal, by })
  */
 export function isNews(item, actor, kind, detail = {}) {
+  // Asset review: a colleague @mentioned on a thread (detail.to) hears about it once (src/review.js addMentions).
+  if (kind === 'mention' || kind === 'assigned') return !!item && /^[^@\s]+@[^@\s]+$/.test(detail.to || '') && String(actor || '').toLowerCase() !== detail.to && !!String(detail.body || '').trim();
   if (!item || !/^[^@\s]+@[^@\s]+$/.test(item.author_email || '')) return false;
   if (actor && String(actor).toLowerCase() === item.author_email) return false; // their own change
   if (kind === 'status') return !!detail.to && detail.from !== detail.to && !QUIET.includes(detail.to) && !(detail.from === 'later' && detail.to === 'new');
@@ -66,9 +78,11 @@ export function isNews(item, actor, kind, detail = {}) {
 export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { flush = true } = {}) {
   try {
     if (emailMode(env) === 'off' || !isNews(item, actor, kind, detail)) return false;
-    const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team', ...(detail.question ? { question: true } : {}) } : { from: detail.from, to: detail.to };
+    const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team', ...(detail.question ? { question: true } : {}) }
+      : kind === 'mention' || kind === 'assigned' ? { body: clip(detail.body, 600), by: clip(detail.by || 'A colleague', 80) } : { from: detail.from, to: detail.to };
+    const recipient = kind === 'mention' || kind === 'assigned' ? detail.to : item.author_email;
     await env.DB.prepare('INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(item.id, item.author_email, kind, JSON.stringify(d), new Date().toISOString()).run();
+      .bind(item.id, recipient, kind, JSON.stringify(d), new Date().toISOString()).run();
     if (!flush) return true;
     const p = flushNotices(env).catch((e) => console.error('notify flush failed', e && e.message));
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(p); else await p;
@@ -81,6 +95,8 @@ export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { fl
 
 /** The email for one item's news. Pure. notices: author_notices rows (oldest first) with parsed `detail`. */
 export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
+  // Someone @mentioned the recipient on a thread that isn't theirs (asset review).
+  if (notices.length && notices.every((n) => n.kind === 'mention' || n.kind === 'assigned')) return composeMention(item, notices, dateFmt);
   const statuses = notices.filter((n) => n.kind === 'status');
   const comments = notices.filter((n) => n.kind === 'comment');
   const first = statuses[0];
@@ -121,6 +137,56 @@ export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
   return { subject, text, html };
 }
 
+function composeMention(item, notices, dateFmt) {
+  const where = item.asset_label || PROJECTS[item.project || item.site] || 'a Yondr asset';
+  const first = notices[0].detail;
+  const assigned = notices.some((n) => n.kind === 'assigned');
+  const subject = assigned ? `${clip(first.by, 60)} assigned you a comment on ${clip(where, 60)}` : `${clip(first.by, 60)} mentioned you on ${clip(where, 60)}`;
+  const lines = ['Hello,', '', assigned ? `A comment on ${where} was assigned to you:` : `You were mentioned in a comment on ${where}:`, `"${clip(item.title || item.message, 120)}"`, ''];
+  for (const n of notices) if (n.kind === 'mention') lines.push(`${n.detail.by} (${dateFmt(n.created_at)}):`, `  ${n.detail.body}`);
+  if (assigned) lines.push('Mark it In progress when you start and Done when it is handled, right on the asset.');
+  lines.push('', /^https:\/\//.test(item.url || '') ? `To see the thread and reply, open ${commentLink(item)}` : 'Open the asset to see the thread and reply.', '',
+    'You can turn these emails off in the feedback panel under My feedback.', '— Yondr Feedback');
+  const text = lines.join('\n');
+  const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#1E1E1E">${text.split('\n').map((l) => (l ? `<div>${esc(l)}</div>` : '<br>')).join('')}</div>`;
+  return { subject, text, html };
+}
+
+export const DIGEST_MS = 24 * 60 * 60_000; // a daily digest at most once a day
+export const DIGEST_GATHER_MS = 6 * 60 * 60_000; // …once its oldest news is 6 hours old
+
+/** One email with a person's news on every comment since the last digest. Pure. groups: [{ item, notices }]. */
+export function composeDigest(groups, { dateFmt = (iso) => iso } = {}) {
+  const n = groups.reduce((t, g) => t + g.notices.length, 0);
+  const subject = `Your daily feedback digest: ${n} update${n === 1 ? '' : 's'} on ${groups.length} comment${groups.length === 1 ? '' : 's'}`;
+  const lines = ['Hello,', '', 'Here is what happened on the comments you follow since your last digest:', ''];
+  for (const { item, notices } of groups) {
+    lines.push(`• ${clip(item.asset_label || item.page_title || PROJECTS[item.project || item.site] || 'A Yondr page', 60)}: "${clip(item.title || item.message, 90)}"`);
+    for (const x of notices) {
+      const d = x.detail || {};
+      const what = x.kind === 'status' ? `Status: ${STATUS[d.from] || d.from} → ${STATUS[d.to] || d.to}`
+        : x.kind === 'assigned' ? `${d.by} assigned it to you` : x.kind === 'mention' ? `${d.by} mentioned you: ${clip(d.body, 140)}`
+          : `${d.question ? 'A question for you' : 'A reply'}: ${clip(d.body, 140)}`;
+      lines.push(`    ${what} (${dateFmt(x.created_at)})`);
+    }
+    lines.push(`    ${/^https:\/\//.test(item.url || '') ? (item.anchor_json ? commentLink(item) : item.url) : ''}`.trimEnd(), '');
+  }
+  lines.push('You get one digest a day because you chose "Daily digest" for your emails. You can change it in the comments panel on any asset.', '— Yondr Feedback');
+  const text = lines.join('\n');
+  const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+  const html = `<div style="font:15px/1.5 Arial,sans-serif;color:#1E1E1E">${text.split('\n').map((l) => (l ? `<div>${esc(l)}</div>` : '<br>')).join('')}</div>`;
+  return { subject, text, html };
+}
+
+/** Send an email the way this tool sends all of them (Outbox on staging). For src/rounds.js reminders. */
+export async function sendEmail(env, msg) {
+  const mode = emailMode(env);
+  if (mode === 'off') return false;
+  await send(env, mode, msg);
+  return true;
+}
+
 async function send(env, mode, msg) {
   if (mode === 'outbox') return outboxSend(env, msg);
   const res = await fetch('https://api.resend.com/emails', {
@@ -149,8 +215,17 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
     .bind(now, new Date(nowMs - EXPIRE_MS).toISOString()).run();
   out.expired = (exp.meta && exp.meta.changes) || 0;
   const { results } = await db.prepare('SELECT * FROM author_notices WHERE sent_at IS NULL ORDER BY id LIMIT 300').all();
+  // People who chose the daily digest: their news waits for one email a day (sendDigests below).
+  const digestPeople = new Map(((await db.prepare('SELECT email, digest_sent_at FROM notify_prefs WHERE digest = 1 AND email_me != 0').all().catch(() => ({ results: [] }))).results || [])
+    .map((r) => [r.email, r.digest_sent_at]));
   const groups = new Map();
+  const digests = new Map();
   for (const n of results) {
+    if (digestPeople.has(n.recipient)) {
+      if (!digests.has(n.recipient)) digests.set(n.recipient, []);
+      digests.get(n.recipient).push({ ...n, detail: JSON.parse(n.detail || '{}') });
+      continue;
+    }
     const k = `${n.feedback_id}|${n.recipient}`;
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push({ ...n, detail: JSON.parse(n.detail || '{}') });
@@ -168,7 +243,14 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
     const claim = await db.prepare(`UPDATE author_notices SET sent_at = ?, outcome = 'sending' WHERE id IN (${marks}) AND sent_at IS NULL`).bind(now, ...ids).run();
     if (!claim.meta || claim.meta.changes !== ids.length) continue;
     const item = await db.prepare('SELECT * FROM feedback WHERE id = ?').bind(fid).first();
-    if (!item || item.author_email !== recipient) { await settle('gone'); continue; }
+    // News for the author, or (asset review) for someone still mentioned on the item.
+    // (or, asset review, the person a comment is assigned to)
+    const mentionOnly = list.every((n) => n.kind === 'mention' || n.kind === 'assigned');
+    const stillThere = item && (mentionOnly
+      ? (item.assignee === recipient && list.some((n) => n.kind === 'assigned'))
+        || (item.author_email !== recipient && !!(await db.prepare('SELECT 1 AS m FROM mentions WHERE feedback_id = ? AND email = ?').bind(fid, recipient).first()))
+      : item.author_email === recipient);
+    if (!stillThere) { await settle('gone'); continue; }
     if (!(await emailMe(db, recipient))) { await settle('off'); out.off++; continue; }
     const msg = { to: recipient, ...composeEmail(item, list, { dateFmt: utc }) };
     try {
@@ -181,6 +263,38 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
       out.failed++;
     }
   }
+  for (const [recipient, list] of digests) {
+    const lastAt = digestPeople.get(recipient);
+    // At most one a day, and only once the oldest news has waited DIGEST_GATHER_MS (so it gathers a day's worth).
+    const oldest = Math.min(...list.map((x) => Date.parse(x.created_at)));
+    if ((lastAt && nowMs - Date.parse(lastAt) < DIGEST_MS) || nowMs - oldest < DIGEST_GATHER_MS) { out.waiting += list.length; continue; }
+    const ids = list.map((x) => x.id);
+    const marks = ids.map(() => '?').join(',');
+    const claim = await db.prepare(`UPDATE author_notices SET sent_at = ?, outcome = 'sending' WHERE id IN (${marks}) AND sent_at IS NULL`).bind(now, ...ids).run();
+    if (!claim.meta || claim.meta.changes !== ids.length) continue;
+    const byItem = new Map();
+    for (const x of list) { if (!byItem.has(x.feedback_id)) byItem.set(x.feedback_id, []); byItem.get(x.feedback_id).push(x); }
+    const groupsOut = [];
+    for (const [fid, notices] of byItem) {
+      const item = await db.prepare('SELECT * FROM feedback WHERE id = ?').bind(fid).first();
+      if (item) groupsOut.push({ item, notices });
+    }
+    const outcome = groupsOut.length ? 'sent' : 'gone';
+    try {
+      if (groupsOut.length) {
+        await send(env, mode, { to: recipient, ...composeDigest(groupsOut, { dateFmt: utc }) });
+        await db.prepare('UPDATE notify_prefs SET digest_sent_at = ? WHERE email = ?').bind(now, recipient).run();
+        out.sent++;
+      }
+      await db.prepare(`UPDATE author_notices SET outcome = ? WHERE id IN (${marks})`).bind(outcome, ...ids).run();
+    } catch (e) {
+      console.error('digest email failed', e && e.message);
+      await db.prepare(`UPDATE author_notices SET outcome = 'failed' WHERE id IN (${marks})`).bind(...ids).run();
+      out.failed++;
+    }
+  }
+  // Review rounds: "due soon" reminders to named reviewers who haven't decided (src/rounds.js). Never fails the flush.
+  await remindDue(env, nowMs).catch((e) => console.error('due reminders failed', e && e.message));
   return out;
 }
 

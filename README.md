@@ -193,6 +193,88 @@ JS API additions: `YondrFeedback.refreshComments()` reloads the comments of ever
 `YondrFeedback.commentCounts(['a', 'b'])` → `{ scope, counts: { a: { total, open } } }` (counts only for people who see
 everyone's comments, `scope: 'all'`; otherwise `{ scope: 'own', counts: {} }`), e.g. for a compare view.
 
+### Asset review
+
+Owner's request, 7 Dec 2026: *"Users need to be able to click on a specific area and leave feedback … see the feedback
+that's been left and then comment on it … I should see avatars on the asset where comments have been left so that i'm
+not leaving the same feedback twice and so I can agree or disagree … Feedback is specific to the asset … marked up but
+not cluttering the view … a world class asset feedback system."*
+
+A portal can draw its **own** review experience on its assets and keep the comments here (this tool stays the master
+archive). The **Asset Library** does (asset-library README "Asset review": click the asset to comment, avatar markers
+and stacks, *Comments near here* with Agree / Disagree, threads, a review toolbar, versions and compare, a side panel,
+the review state). It no longer uses the widget's pins on asset pages (`data-yfb-annotate` above still works for other
+pages), and hides the widget's tab there with `YondrFeedback.setPosition('none')`; the tab is for feedback about the site.
+
+What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is unchanged, `src/portals.js`):
+- **Avatars**: each item and reply carries `author: { initials, hue }` (initials from the directory name; `hue` 0–11, a
+  stable colour per person; never an email address or a photo). When the directory has no name for the signed-in person
+  (a real account on the staging twin, which has no directory), their own name comes from their session, so their own
+  comments don't show "?" (owner's review, 8 Dec 2026).
+- **Shapes** on an anchor: an area (`w`, `h`), an **arrow** (`shape: 'arrow'`, tail `x2`, `y2`; the tip is the spot) or a
+  freehand **highlight** (`shape: 'pen'`, `points`, at most 80). The spot text says "arrow to …" / "highlight at …".
+- **Agree / Disagree**: `POST feedback/:id/reaction { value: 1 | -1 | 0 }`, for anyone who can see the item. Stored in
+  `votes` (one per person and item), so the item's `score` and the dashboard's **Most agreed** count them. Items and
+  the list carry `reactions: { agree, disagree, mine, people: [{ name, value, initials, hue }] }`, only with items the
+  person can see.
+- **@mentions**: `mentions: [emails]` on a new item or a reply (work addresses only, at most 10; never in an internal
+  note). A mentioned colleague may then read the thread, reply and react (`access.via: 'mention'`; not resolve), it is in
+  their `annotations`, and they get **one email** ("<Name> mentioned you on <asset>", with the `?comment=` link; the
+  same opt-out and hourly rule as the author's emails). Table `mentions`.
+- **Resolve your own**: the author of a comment on a portal's asset may mark it done (resolve) and reopen it
+  (`PATCH feedback/:id { status: 'done' | 'reviewing' }`); other feedback stays with the admins, as before.
+- **Place a general comment**: `PATCH feedback/:id { anchor }` adds a spot to an item that has none (its author, the
+  portal's admins and owners, admins); it never changes a spot or the text (409 if it has one).
+- **Carry forward**: `PATCH feedback/:id { carry_to: <version> }` adds a later asset version the thread still applies to
+  (`anchor_carry`, listed as `carried`); the anchor stays as it was left.
+- **Review state of an asset**: `GET reviews?project=&asset=` (anyone) and `POST reviews { project, asset, state,
+  summary?, version? }` (admins, and the portal's admins and owners): `in_review` | `changes_requested` | `approved`,
+  logged as `review_state`. Table `asset_reviews`.
+- **Digest**: `GET annotations` for one asset adds `review` (everyone) and, for people who see everyone's comments,
+  `digest` (counts by page and kind, open questions, `text`). `POST reviews/digest` adds `ai`: one Workers AI sentence
+  grouping the open comments into themes (only the messages, emails masked; no names or ids). If AI fails, the counts
+  still come back.
+- `GET annotations` also returns `me: { name, initials, hue }`, `can_decide` (owners of this tool), `is_admin`,
+  `visibility`, `can_manage`, `can_publish` and `frozen`.
+- **Visibility** (owner, 7 Dec 2026: *"for now, until we get the tool working how we need it to work, allow everyone to
+  see everyones comments and feedback. We will create a hierarchy later."*): the setting `review_visibility_<portal>`
+  (Settings card in the dashboard; owners change it): **`everyone`** (default) = every signed-in person reads, replies
+  to and reacts on every comment on that portal's assets; **`own`** = the earlier rule (the portal's admins and owners
+  see all; others their own, threads they were @mentioned in and comments assigned to them). Enforced by the API.
+- **The human workflow** (`src/workflow.js`; asset comments only, site feedback keeps Implement / Later / Deny / Reject):
+  `POST feedback/:id/assign { email | null }` (the portal's admins and owners, the tool's admins; the person is emailed
+  "… assigned you a comment on …" and sees `assigned_to_me`; items carry `assignee_person: { name, initials, hue }`,
+  never the email) and `POST feedback/:id/state { state: open | in_progress | done | wont_change, reason? }`: the brand
+  team sets any state; the assignee marks In progress or Done, puts In progress back to Open and reopens what they
+  resolved (owner, 8 Dec 2026); the author resolves their own and reopens it. **Won't
+  change** needs a reason, posted as a reply the author sees (status `wont_do`, `decision_reason`). New status value
+  `in_progress`.
+- **Approve and Publish**: only admins and the portal's admins and owners set the review state (Approved records
+  `approved_by` / `approved_at`). `POST reviews/publish { project, asset, version, force? }`: **owners only** (of the
+  portal or of this tool), **only when Approved** (and the approved version); open or in-progress comments are returned
+  (409) unless `force` ("Publish anyway"). It **freezes** the review (`state: 'published'`, `published_by`, `published_at`,
+  `published_version`, `publish_forced`, `open_at_publish`; activity `review_published`): every comment on the asset is
+  read-only history (409 for new comments, replies, reactions, states and review changes, except for this tool's own
+  admins tidying the archive). The portal then publishes the asset (the Asset Library: `publish_review`). `POST
+  reviews/reopen { version }` (owners) starts a new round; the last publication stays on record (`review_reopened`).
+- **Review rounds** (`src/rounds.js`; owner, 8 Dec 2026: *"we need a system that scales and can work in multiple complex
+  scenarios"*; Ziflow / Filestage / Frame.io): one round per asset version, numbered, with a state, an optional due date
+  (`YYYY-MM-DD`), named **reviewers** with a decision each (`pending` | `approved` | `changes_requested`) and
+  **require_reviewers** (off by default: with it on, `POST reviews { state: 'approved' }` answers 409 until every named
+  reviewer approved). `asset_reviews` stays the asset's current state and the current round mirrors it: an asset
+  reviewed before rounds existed gets its round 1 when first read (nothing rewritten); a state change on a newer version
+  closes the current round (outcome = its state) and opens the next; Publish closes it as published; Reopen review
+  opens the next. `GET annotations` (one asset) returns `rounds: [{ number, version, state, label, current, due_at,
+  require_reviewers, summary, closed_at, outcome, reviewers: [{ id, name, initials, hue, me, decision, label, comments }],
+  decided, counts: { total, open, resolved, questions } }]` (no email addresses; a comment belongs to the round of the
+  version it was left on or carried to; comments without a version to the current round). `POST reviews/round
+  { project, asset, due_at?, require_reviewers?, add?: [emails], remove?: [reviewer ids] }` (admins and the portal's
+  admins and owners; activity `round_updated`); `POST reviews/decision { project, asset, decision, note? }` (a named
+  reviewer, for themselves; `round_decision`). **"Due soon"**: named reviewers still pending on an open round due today or
+  tomorrow get one reminder email (sent from the notification flush that runs on API requests and Yondr Ops' 5-minute
+  call; `round_reviewers.reminded_at`).
+
+
 ### JavaScript API
 
 The script defines `window.YondrFeedback` when it has loaded (and fires a `yondrfeedback:ready` event on `window`).
@@ -203,6 +285,7 @@ YondrFeedback.open();                          // the page itself (or the defaul
 YondrFeedback.close();
 YondrFeedback.setAsset('card-7', 'Card design 7'); // from now on, feedback is about this item (null clears it)
 YondrFeedback.setProject('requests');          // rarely needed; prefer data-project
+YondrFeedback.setPosition('none');             // hide the tab from now on ('right' | 'left' | 'none'), e.g. on pages with their own review tools
 YondrFeedback.project();                       // current project id
 ```
 
@@ -494,7 +577,15 @@ feedback #n was already fixed — thanks!"; **Later**, **Implement** (while it i
 send nothing; the author hears when it is live (Done). Each person can turn it off with **Email me
 about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`). A follow-up question gets the subject
 *"A question about your feedback #n"* and "… asked you a question"; for a pinned comment the email links to the asset
-with `?comment=<id>`.
+with `?comment=<id>`. Someone **@mentioned** on a thread (asset review) gets one email, "<Name> mentioned you on
+<asset>", with the comment and the `?comment=` link (`author_notices.kind = 'mention'`, the recipient is the person
+mentioned; same hourly rule and opt-out).
+
+**Daily digest** (owner, 8 Dec 2026: emails that scale for mass rounds of feedback): a person can choose **one daily
+digest** instead of an email per update (`PATCH /api/me { digest: true }`; the Asset Library's comments panel has the
+choice). Their news is then collected and sent as one email, at most once a day and once the oldest news is six hours
+old: every comment with what happened (replies, questions, statuses, assignments, mentions) and its link
+(`notify_prefs.digest`, `digest_sent_at`). The opt-out still wins.
 
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
   access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the toggle
@@ -515,6 +606,7 @@ People & access → **Settings** (admins see it; **only owners change it**; `GET
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Staff can see everyone's feedback on a page (`page_visibility`: `own` / `staff`) | `own` (off) | On: the widget's *On this page* tab and +1 (above). Off: everyone sees only their own feedback. |
+| Everyone sees all comments on the Asset Library's assets (`review_visibility_assets`: `everyone` / `own`) | `everyone` (on) | *Asset review*: on, every signed-in person sees every comment on an asset; off, the brand team sees all and others their own. |
 
 The card also says whether emails to authors are on.
 
@@ -525,7 +617,8 @@ The card also says whether emails to authors are on.
 **https://staging-feedback.overyondrdev.com** (`env.staging` in `wrangler.jsonc`), with its own D1
 `yondr-feedback-staging` and KV `yondr-feedback-screenshots-staging`, fictional people only (`src/test-people.js`: Ada
 Owner, Ben Admin, Cy Staff, Dee New, and the Asset Library twin's Val Viewer, Colin Contributor, Bea Brand-admin and
-Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here too), a red **STAGING** ribbon on the admin and staging pages, and:
+Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here too; and Lee Library-owner, an owner of
+the library who is NOT an owner or admin here, the way the real owners use staging), a red **STAGING** ribbon on the admin and staging pages, and:
 
 - **CORS**: staging answers only `https://staging-*.overyondrdev.com` (the portals' staging twins and its own pages), so
   a staging portal can load `https://staging-feedback.overyondrdev.com/widget.js`; live sites can't write into staging.
@@ -540,7 +633,11 @@ Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here to
 - **Staging tools** (`/__staging/`): try it as a test person (owners from the staging secret `STAGING_OWNER_EMAILS`),
   **the test page** with the widget (`/__staging/test-page`, `?project=requests` for that project's types and
   "Which part?", `?toolbar=website` for the website toolbar and tour), the Outbox, *Pretend Yondr Ops fixed something* (verified / reverted / rejected, or an Implement's progress, through the real code,
-  `POST /__staging/ops-event`), start again with sample feedback, CI keys. Every `/__staging/` path is a 404 in production.
+  `POST /__staging/ops-event`), start again with sample feedback, **the asset review demo** (`POST /__staging/seed-review`,
+  CI key or owner: fictional comments, reactions, a question, a mention, two versions and the review state on the Asset
+  Library twin's flyer `smprevdemo`), CI keys. *Try it as someone else* also accepts an owner coming from a portal's
+  twin (Origin `https://staging-*.overyondrdev.com`, with a `return` address on a staging host), so the Asset Library
+  twin's button signs in on both. Every `/__staging/` path is a 404 in production.
 
 | Command | What |
 | --- | --- |
@@ -557,6 +654,8 @@ Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it �
 the **pinned comments** (`e2e/pinned.spec.mjs`, on the test page's sample flyer, `?annotate=1`: Cy pins a comment
 at a spot → it is there after a reload → Dee can't see it → Ben asks a question in the pin's thread → Cy answers → Ada
 finds the spot in the dashboard and its link opens the page with the pin highlighted → layout at 375, 768, 1280)
+the **asset review API** (`e2e/review.spec.mjs`: the demo seed, who sees what, Agree / Disagree, a mention emailed
+to the Outbox, resolving your own, the review state and digest; the viewer itself is tested in the Asset Library)
 and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, a byte-identical copy of the canonical helper
 overyondr-website-v1 `scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
 screenshot of each state): every admin view, an item with a screenshot and page/section/asset context, the enlarged
@@ -586,6 +685,9 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `author_notices` | News for an author (`status` / `comment`), `sent_at` and `outcome` (`sent`, `off`, `gone`, `failed`, `expired`) |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
+| `mentions` (2026-12) | Asset review: people @mentioned on a thread (`feedback_id`, `email`, `by_email`, `comment_id`); they may then see and reply to it |
+| `review_rounds`, `round_reviewers` (2026-12) | Review rounds: one per asset version (`number`, `version`, `state`, `due_at`, `require_reviewers`, `summary`, `closed_at`, `outcome`) and their named reviewers (`email`, `decision`, `decided_at`, `reminded_at`). `notify_prefs.digest`, `digest_sent_at`: the daily digest. `migrations/0010_review_rounds.sql` |
+| `asset_reviews` (2026-12) | Asset review: an asset's review state (`project`, `asset`, `state` in_review / changes_requested / approved, `summary`, `version`, `updated_by`, `updated_at`) and its latest digest (`digest_json`, `digest_at`). `feedback.anchor_carry`: versions a thread was carried forward to. `migrations/0009_asset_review.sql` |
 | `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
 | `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
 
@@ -606,6 +708,11 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `GET me` | anyone | `{ email, role, isAdmin, email_me, emails_on, page_visibility }` |
 | `PATCH me` | anyone | `{ email_me: true \| false }`: Email me about my feedback |
 | `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
+| `POST feedback/:id/reaction` | anyone who can see the item | `{ value: 1 \| -1 \| 0 }` → `{ id, reactions }` (*Asset review*) |
+| `GET reviews?project=&asset=`, `POST reviews`, `POST reviews/digest` | anyone / admins and the portal's admins and owners | An asset's review state and digest (*Asset review*) |
+| `POST reviews/round`, `POST reviews/decision` | admins and the portal's admins and owners / a named reviewer | The current round's due date, reviewers and "require approval"; a reviewer's decision (*Review rounds*) |
+| `POST reviews/publish`, `POST reviews/reopen` | owners (of the portal or this tool) | Publish an Approved review (freezes it) / start a new round (*Asset review*) |
+| `POST feedback/:id/assign`, `POST feedback/:id/state` | the portal's admins and owners, admins; the assignee and author for some states | Asset comments: assign, Open / In progress / Done / Won't change (*Asset review*) |
 | `GET annotations/counts?project=&asset=a,b` | anyone | `{ scope: 'all', counts: { a: { total, open } } }` for people who see everyone's comments, otherwise `{ scope: 'own', counts: {} }` |
 | `GET feedback/page?project=&path=&asset=` | anyone | With `page_visibility = staff`: `{ enabled: true, items: [{ id, project, asset, asset_label, path, type, priority, status, title, message, score, comment_count, created_at, mine, author_name, my_vote }] }` (no email addresses); otherwise `{ enabled: false, items: [] }` |
 | `GET settings` / `PATCH settings` | admins / owners | `{ settings: { page_visibility }, emails_on, email_mode }` / `{ page_visibility: 'own' \| 'staff' }` |

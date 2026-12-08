@@ -7,7 +7,7 @@
   var TYPES = { bug: 'Bug', design: 'Design', content: 'Copy', idea: 'Idea', question: 'Question', praise: 'Love it', other: 'Other' };
   // wont_do is shown as Denied (owner decision "Deny"); later / implementing / rejected / already_fixed: owner decisions and
   // the "Still valid?" check (src/decisions.js).
-  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', implementing: 'Implementing', done: 'Done', later: 'Later',
+  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', implementing: 'Implementing', done: 'Done', later: 'Later',
     wont_do: 'Denied', rejected: 'Rejected', already_fixed: 'Already fixed' };
   var STATUS_COLORS = { new: '#c9d3b3', reviewing: '#f3c84b', agreed: '#8fcb63', planned: '#7aa2f0', implementing: '#4f9a2b', done: '#1c300b', later: '#d9c79a',
     wont_do: '#bdbdbd', rejected: '#9e9e9e', already_fixed: '#b7e08f' };
@@ -501,13 +501,20 @@
       admin_added: 'added an admin', admin_removed: 'removed an admin', setting_changed: 'changed a setting',
       decided: { implement: 'chose Implement for', send_to_team: 'sent to the team:', deny: 'denied', later: 'parked', reject: 'rejected', reopen: 'reopened' }[(a.detail || {}).decision],
       validity: 'checked “Still valid?” on', ops_progress: 'updated the build of',
+      // Asset review (README "Asset review"): reactions, @mentions, the asset's review state.
+      reacted: { '1': 'agreed with', '-1': 'disagreed with', '0': 'took back a reaction on' }[String((a.detail || {}).value)], mentioned: 'mentioned someone on', asked: 'asked a question on',
+      review_state: 'set the review state of', review_published: 'published the review of', review_reopened: 'reopened the review of',
+      state: 'changed the state of', assigned: 'assigned',
       ops_autofix: { verified: 'marked fixed (auto-fix verified):', reverted: 'reopened (auto-fix reverted):', rejected: 'reopened (auto-fix rejected):' }[(a.detail || {}).event] }[a.action] || a.action;
-    var what = a.feedback_id ? '#' + a.feedback_id : (a.detail && (a.detail.email || a.detail.key)) || '';
+    var what = a.feedback_id ? '#' + a.feedback_id : /^review_/.test(a.action) && a.detail ? (a.detail.project + ' asset ' + a.detail.asset) : (a.detail && (a.detail.email || a.detail.key)) || '';
     var extra = a.action === 'validity' && a.detail ? (VALIDITY[a.detail.result] || a.detail.result) + (a.detail.closed ? ' · moved to Already fixed' : '')
       : a.action === 'ops_progress' && a.detail ? stepLabel(a.detail.state)
       : a.action === 'decided' && a.detail && a.detail.state ? stepLabel(a.detail.state)
       : (a.action === 'ops_autofix' || a.action === 'decided') && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to) + (a.detail.remind_on ? ' · remind on ' + a.detail.remind_on : '') + (a.detail.category ? ' · ' + (REJECT[a.detail.category] || a.detail.category) : '')
       : a.action === 'setting_changed' && a.detail ? (a.detail.from || '—') + ' → ' + a.detail.to
+      : a.action === 'review_state' && a.detail ? ({ in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' }[a.detail.to] || a.detail.to)
+      : a.action === 'review_published' && a.detail ? 'version ' + (a.detail.version || '?') + (a.detail.forced ? ' · published anyway with ' + a.detail.open + ' open' : '')
+      : a.action === 'state' && a.detail ? (STATUS[a.detail.to] || a.detail.to) + (a.detail.reason ? ' · ' + a.detail.reason : '')
       : a.action === 'updated' ? Object.keys(a.detail || {}).map(function (k) { var c = a.detail[k]; return k + ' → ' + (k === 'status' ? (STATUS[c.to] || c.to) : Array.isArray(c.to) ? c.to.join(', ') : (c.to || '—')); }).join(', ') : '';
     return h('div', { class: 'ev' }, [avatar(a.actor), h('div', {}, [
       h('b', { text: name(a.actor) }), ' ' + verb + ' ',
@@ -742,8 +749,21 @@
         S.settings = d; toast(vis.checked ? 'Staff now see everyone’s feedback on a page' : 'Staff see only their own feedback again'); renderMain(true);
       }).catch(function (e) { vis.checked = !vis.checked; vis.disabled = false; toast(e.message); });
     });
+    // Asset review: who sees the comments on the Asset Library's assets (owner's decision, 7 Dec 2026: everyone, for now).
+    var rv = h('input', { type: 'checkbox', id: 'set-review-visibility' });
+    rv.checked = st.review_visibility_assets !== 'own';
+    rv.disabled = !isOwner;
+    rv.addEventListener('change', function () {
+      rv.disabled = true;
+      api('settings', { method: 'PATCH', body: { review_visibility_assets: rv.checked ? 'everyone' : 'own' } }).then(function (d) {
+        S.settings = d; toast(rv.checked ? 'Everyone now sees all comments on assets' : 'Comments on assets: the brand team sees all, others their own'); renderMain(true);
+      }).catch(function (e) { rv.checked = !rv.checked; rv.disabled = false; toast(e.message); });
+    });
     var mode = S.settings.email_mode;
     return h('div', { class: 'card', style: 'margin-top:16px' }, [h('h2', { text: 'Settings' }),
+      h('div', { style: 'display:flex;gap:10px;align-items:flex-start;margin-bottom:12px' }, [rv, h('label', { for: 'set-review-visibility' }, [
+        h('b', { text: 'Everyone sees all comments on the Asset Library’s assets' }),
+        h('span', { class: 'meta', style: 'display:block', text: 'On (default): every signed-in person sees, replies to and agrees or disagrees with every comment on an asset. Off: Brand admins and owners see all; everyone else their own, threads they were mentioned in and comments assigned to them.' + (isOwner ? '' : ' Only owners can change this.') })])]),
       h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, [vis, h('label', { for: 'set-visibility' }, [
         h('b', { text: 'Staff can see everyone’s feedback on a page' }),
         h('span', { class: 'meta', style: 'display:block', text: 'Off: people see only their own feedback (default). On: the widget’s “On this page” tab shows everyone’s feedback on the same page or item (names from the directory, never email addresses), and people can +1 instead of sending the same thing again.' + (isOwner ? '' : ' Only owners can change this.') })])]),

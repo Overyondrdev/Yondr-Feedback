@@ -7,7 +7,8 @@
  * data-asset + data-asset-label (a default item the feedback is about), data-toolbar="website" (the website preview
  * toolbar + tour), data-position="right" | "left" | "none" (where the launcher tab sits; "none" = no tab),
  * data-errors="off" (don't report this page's JavaScript errors; on by default, see "Browser errors" in the README).
- * JS API: window.YondrFeedback.open({ asset, assetLabel, type }), .close(), .setAsset(id, label), .setProject(name).
+ * JS API: window.YondrFeedback.open({ asset, assetLabel, type }), .close(), .setAsset(id, label), .setProject(name),
+ * .setPosition("right" | "left" | "none").
  * Any element with data-yfb-open (and optional data-yfb-asset / data-yfb-asset-label / data-yfb-type) opens it.
  *
  * Self-contained (no dependencies), rendered in a Shadow DOM so it never inherits or leaks site styles.
@@ -165,7 +166,7 @@
     praise: 'What do you like about this?',
     other: 'What’s on your mind?',
   };
-  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', done: 'Done', wont_do: 'Won’t do', later: 'Later',
     implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
   var ABOUT = [['portal', 'All or general'], ['v1', 'V1'], ['v2', 'V2'], ['v3', 'V3']];
   var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
@@ -1148,6 +1149,17 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       oneOffAsset = false;
       setAssetState(defaultAsset);
       if (state.open) render();
+    },
+    /**
+     * Where the launcher tab sits from now on: 'right', 'left' or 'none' (no tab; open the panel from your own button).
+     * E.g. the Asset Library hides the tab on asset pages, where its own review tools are about the asset.
+     */
+    setPosition: function (pos) {
+      pos = String(pos || '').trim().toLowerCase();
+      if (pos !== 'left' && pos !== 'none') pos = 'right';
+      root.classList.remove('pos-right', 'pos-left', 'pos-none');
+      root.classList.add('pos-' + pos);
+      CFG.position = pos;
     },
     setProject: function (name) {
       var p = String(name || '').trim().toLowerCase();
