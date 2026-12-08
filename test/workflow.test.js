@@ -133,7 +133,12 @@ test('Assign to…: the brand team assigns; the assignee is emailed, sees "Assig
   assert.equal((await setState(OTHER, a.data.id, 'wont_change', 'Not for me to decide')).status, 403);
   assert.equal((await setState(OTHER, a.data.id, 'in_progress')).data.item.status, 'in_progress');
   assert.equal((await setState(OTHER, a.data.id, 'done')).data.item.status, 'done');
-  assert.equal((await setState(OTHER, a.data.id, 'open')).status, 403, 'only the brand team or the author reopens');
+  // Owner, 8 Dec 2026: the assignee reopens what they resolved, and In progress can go back to Open.
+  assert.equal((await setState(OTHER, a.data.id, 'open')).data.item.status, 'reviewing', 'the assignee reopens');
+  assert.equal((await setState(OTHER, a.data.id, 'in_progress')).data.item.status, 'in_progress');
+  assert.equal((await setState(OTHER, a.data.id, 'open')).data.item.status, 'reviewing', 'In progress back to Open');
+  assert.equal((await setState(OTHER, a.data.id, 'open')).status, 400, 'already open');
+  await setState(OTHER, a.data.id, 'done');
   assert.equal((await setState(VIEWER, a.data.id, 'open')).data.item.status, 'reviewing');
   // Under "own" visibility the assignee still sees it.
   env.DB.sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('review_visibility_assets', 'own', 'x') ON CONFLICT(key) DO UPDATE SET value = 'own'").run();

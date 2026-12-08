@@ -44,13 +44,14 @@ export function stateProblem(who, from, to, reason) {
   if (!COMMENT_STATES.includes(to)) return [400, 'Choose Open, In progress, Done or Won’t change.'];
   if (to === 'wont_change' && String(reason || '').trim().length < 3) return [400, 'Say briefly why it won’t change: the author sees it.'];
   const isOpen = !CLOSED.includes(from);
-  if (to === 'open' && isOpen) return [400, 'It is already open.'];
+  if (to === 'open' && isOpen && from !== 'in_progress') return [400, 'It is already open.'];
   if (to === 'in_progress' && from === 'in_progress') return [400, 'It is already in progress.'];
   if (to === 'done' && from === 'done') return [400, 'It is already done.'];
   if (who.manage) return null;
-  if (who.assignee && (to === 'in_progress' || to === 'done') && isOpen) return null;
+  // The assignee moves it on, back to Open from In progress, and reopens what they resolved (owner, 8 Dec 2026).
+  if (who.assignee && (((to === 'in_progress' || to === 'done') && isOpen) || (to === 'open' && (from === 'in_progress' || from === 'done')))) return null;
   if (who.author && ((to === 'done' && isOpen) || (to === 'open' && from === 'done'))) return null;
-  return [403, who.assignee ? 'You can mark it In progress or Done.' : who.author ? 'You can resolve your comment, or reopen it once resolved.' : 'Only the brand team and the person it is assigned to can change this.'];
+  return [403, who.assignee ? 'You can mark it In progress or Done, or reopen it.' : who.author ? 'You can resolve your comment, or reopen it once resolved.' : 'Only the brand team and the person it is assigned to can change this.'];
 }
 /** The stored status for a comment state. Pure. */
 export function statusFor(state, from) {

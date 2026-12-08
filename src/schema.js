@@ -165,6 +165,39 @@ export const SCHEMA = [
     digest_at TEXT,
     PRIMARY KEY (project, asset)
   )`,
+  // Review rounds (2026-12, owner's second review: "we need a system that scales"; src/rounds.js): one round per asset
+  // version, numbered; asset_reviews stays the asset's current state and the current round mirrors it.
+  `CREATE TABLE IF NOT EXISTS review_rounds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project TEXT NOT NULL,
+    asset TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    version TEXT,
+    state TEXT NOT NULL,                 -- in_review | changes_requested | approved | published
+    due_at TEXT,                         -- YYYY-MM-DD, optional
+    require_reviewers INTEGER NOT NULL DEFAULT 0,
+    summary TEXT,
+    created_by TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT,
+    closed_at TEXT,
+    outcome TEXT,
+    UNIQUE (project, asset, number)
+  )`,
+  // A round's named reviewers and their decision (pending | approved | changes_requested).
+  `CREATE TABLE IF NOT EXISTS round_reviewers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    round_id INTEGER NOT NULL,
+    email TEXT NOT NULL,
+    decision TEXT NOT NULL DEFAULT 'pending',
+    note TEXT,
+    added_by TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    decided_at TEXT,
+    reminded_at TEXT,
+    UNIQUE (round_id, email)
+  )`,
 ];
 
 // Columns added after the first release (2026-11, universal feedback tool). SQLite has no ADD COLUMN IF NOT EXISTS,
@@ -224,6 +257,10 @@ export const ADDED_COLUMNS = [
   ['asset_reviews', 'published_version', 'TEXT'],
   ['asset_reviews', 'publish_forced', 'INTEGER'],
   ['asset_reviews', 'open_at_publish', 'INTEGER'],
+  // Emails that scale (2026-12): a person may take a daily digest of asset comments instead of one email per comment
+  // (digest = 1), sent at most once a day (digest_sent_at).
+  ['notify_prefs', 'digest', 'INTEGER'],
+  ['notify_prefs', 'digest_sent_at', 'TEXT'],
 ];
 
 // Run after the columns exist.
@@ -231,6 +268,7 @@ export const AFTER = [
   `CREATE INDEX IF NOT EXISTS feedback_project ON feedback(project, created_at)`,
   `CREATE INDEX IF NOT EXISTS feedback_asset ON feedback(project, asset)`,
   `CREATE INDEX IF NOT EXISTS feedback_remind ON feedback(status, remind_on)`,
+  `CREATE INDEX IF NOT EXISTS round_reviewers_email ON round_reviewers(email, decision)`,
   // Backfill: before `project` existed, `site` (v1 | v2 | portal) said which website the feedback was about.
   // Also catches rows the old website Worker writes during the switch-over.
   `UPDATE feedback SET project = site WHERE project IS NULL`,

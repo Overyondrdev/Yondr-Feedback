@@ -137,24 +137,32 @@ test('the asset review demo: fictional comments on the sample flyer, with reacti
   assert.equal((await req('/__staging/seed-review', { method: 'POST', body: {} })).status, 403);
   const r = await req('/__staging/seed-review', { method: 'POST', headers: { 'x-staging-key': CI_KEY }, body: {} });
   assert.equal(r.status, 200);
-  assert.equal(r.data.items, 11);
+  assert.equal(r.data.items, 60, '11 hand-written comments and 49 generated ones over three rounds');
   // Again: replaced, not doubled.
   await req('/__staging/seed-review', { method: 'POST', headers: { 'x-staging-key': CI_KEY }, body: {} });
   const rows = env.DB.sqlite.prepare("SELECT * FROM feedback WHERE asset = 'smprevdemo'").all();
-  assert.equal(rows.length, 11);
+  assert.equal(rows.length, 60);
   assert.ok(rows.every((x) => x.url === 'https://staging-assets.overyondrdev.com/a/smprevdemo'));
-  assert.equal(rows.filter((x) => x.anchor_json).length, 10);
-  assert.equal(rows.filter((x) => x.status === 'done').length, 2);
-  assert.equal(rows.filter((x) => x.status === 'in_progress').length, 1);
-  assert.equal(rows.filter((x) => x.assignee).length, 2);
-  assert.match(rows.find((x) => x.status === 'wont_do').decision_reason, /standard headline weight/);
+  const named = (k) => rows.find((x) => x.message.startsWith(k));
+  assert.match(named('Try the lighter weight').decision_reason, /standard headline weight/);
   assert.ok(rows.some((x) => JSON.parse(x.anchor_json || '{}').shape === 'arrow'));
-  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemo'").get().state, 'approved');
+  assert.ok(rows.filter((x) => x.assignee).length >= 8, 'assigned items to bulk-resolve');
+  const byVersion = (v) => rows.filter((x) => JSON.parse(x.anchor_json || '{}').version === v);
+  assert.equal(byVersion('vsmprevdemo1').length, 16);
+  assert.ok(byVersion('vsmprevdemo1').every((x) => ['done', 'wont_do'].includes(x.status)), 'round 1 is all handled');
+  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemo'").get().state, 'in_review');
+  // Three rounds; the current one is due, with six reviewers and mixed decisions.
+  const rounds = env.DB.sqlite.prepare("SELECT * FROM review_rounds WHERE asset = 'smprevdemo' ORDER BY number").all();
+  assert.deepEqual(rounds.map((x) => [x.number, x.version, x.state, x.outcome]), [[1, 'vsmprevdemo1', 'changes_requested', 'changes_requested'],
+    [2, 'vsmprevdemo2', 'changes_requested', 'changes_requested'], [3, 'vsmprevdemo3', 'in_review', null]]);
+  assert.ok(rounds[2].due_at);
+  const rv = env.DB.sqlite.prepare('SELECT decision FROM round_reviewers WHERE round_id = ?').all(rounds[2].id).map((x) => x.decision).sort();
+  assert.deepEqual(rv, ['approved', 'approved', 'changes_requested', 'pending', 'pending', 'pending']);
   // The second demo asset, in Changes requested.
   assert.equal(r.data.second.items, 3);
   assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemob'").get().state, 'changes_requested');
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM mentions').get().n, 1);
-  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM comments WHERE kind = 'question'").get().n, 1);
+  assert.ok(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM comments WHERE kind = 'question'").get().n >= 4, 'questions waiting for an answer');
 });
 
 test('try it as someone else from a portal twin: an owner\'s form may come from staging-*; the return address stays on staging', async () => {

@@ -245,7 +245,8 @@ What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is 
   `POST feedback/:id/assign { email | null }` (the portal's admins and owners, the tool's admins; the person is emailed
   "… assigned you a comment on …" and sees `assigned_to_me`; items carry `assignee_person: { name, initials, hue }`,
   never the email) and `POST feedback/:id/state { state: open | in_progress | done | wont_change, reason? }`: the brand
-  team sets any state; the assignee marks In progress or Done; the author resolves their own and reopens it. **Won't
+  team sets any state; the assignee marks In progress or Done, puts In progress back to Open and reopens what they
+  resolved (owner, 8 Dec 2026); the author resolves their own and reopens it. **Won't
   change** needs a reason, posted as a reply the author sees (status `wont_do`, `decision_reason`). New status value
   `in_progress`.
 - **Approve and Publish**: only admins and the portal's admins and owners set the review state (Approved records
@@ -256,6 +257,22 @@ What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is 
   read-only history (409 for new comments, replies, reactions, states and review changes, except for this tool's own
   admins tidying the archive). The portal then publishes the asset (the Asset Library: `publish_review`). `POST
   reviews/reopen { version }` (owners) starts a new round; the last publication stays on record (`review_reopened`).
+- **Review rounds** (`src/rounds.js`; owner, 8 Dec 2026: *"we need a system that scales and can work in multiple complex
+  scenarios"*; Ziflow / Filestage / Frame.io): one round per asset version, numbered, with a state, an optional due date
+  (`YYYY-MM-DD`), named **reviewers** with a decision each (`pending` | `approved` | `changes_requested`) and
+  **require_reviewers** (off by default: with it on, `POST reviews { state: 'approved' }` answers 409 until every named
+  reviewer approved). `asset_reviews` stays the asset's current state and the current round mirrors it: an asset
+  reviewed before rounds existed gets its round 1 when first read (nothing rewritten); a state change on a newer version
+  closes the current round (outcome = its state) and opens the next; Publish closes it as published; Reopen review
+  opens the next. `GET annotations` (one asset) returns `rounds: [{ number, version, state, label, current, due_at,
+  require_reviewers, summary, closed_at, outcome, reviewers: [{ id, name, initials, hue, me, decision, label, comments }],
+  decided, counts: { total, open, resolved, questions } }]` (no email addresses; a comment belongs to the round of the
+  version it was left on or carried to; comments without a version to the current round). `POST reviews/round
+  { project, asset, due_at?, require_reviewers?, add?: [emails], remove?: [reviewer ids] }` (admins and the portal's
+  admins and owners; activity `round_updated`); `POST reviews/decision { project, asset, decision, note? }` (a named
+  reviewer, for themselves; `round_decision`). **"Due soon"**: named reviewers still pending on an open round due today or
+  tomorrow get one reminder email (sent from the notification flush that runs on API requests and Yondr Ops' 5-minute
+  call; `round_reviewers.reminded_at`).
 
 
 ### JavaScript API
@@ -563,6 +580,12 @@ with `?comment=<id>`. Someone **@mentioned** on a thread (asset review) gets one
 <asset>", with the comment and the `?comment=` link (`author_notices.kind = 'mention'`, the recipient is the person
 mentioned; same hourly rule and opt-out).
 
+**Daily digest** (owner, 8 Dec 2026: emails that scale for mass rounds of feedback): a person can choose **one daily
+digest** instead of an email per update (`PATCH /api/me { digest: true }`; the Asset Library's comments panel has the
+choice). Their news is then collected and sent as one email, at most once a day and once the oldest news is six hours
+old: every comment with what happened (replies, questions, statuses, assignments, mentions) and its link
+(`notify_prefs.digest`, `digest_sent_at`). The opt-out still wins.
+
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
   access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the toggle
   is hidden; the admin's Settings card says "Emails to authors: off".
@@ -662,6 +685,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
 | `mentions` (2026-12) | Asset review: people @mentioned on a thread (`feedback_id`, `email`, `by_email`, `comment_id`); they may then see and reply to it |
+| `review_rounds`, `round_reviewers` (2026-12) | Review rounds: one per asset version (`number`, `version`, `state`, `due_at`, `require_reviewers`, `summary`, `closed_at`, `outcome`) and their named reviewers (`email`, `decision`, `decided_at`, `reminded_at`). `notify_prefs.digest`, `digest_sent_at`: the daily digest. `migrations/0010_review_rounds.sql` |
 | `asset_reviews` (2026-12) | Asset review: an asset's review state (`project`, `asset`, `state` in_review / changes_requested / approved, `summary`, `version`, `updated_by`, `updated_at`) and its latest digest (`digest_json`, `digest_at`). `feedback.anchor_carry`: versions a thread was carried forward to. `migrations/0009_asset_review.sql` |
 | `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
 | `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
@@ -685,6 +709,7 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
 | `POST feedback/:id/reaction` | anyone who can see the item | `{ value: 1 \| -1 \| 0 }` → `{ id, reactions }` (*Asset review*) |
 | `GET reviews?project=&asset=`, `POST reviews`, `POST reviews/digest` | anyone / admins and the portal's admins and owners | An asset's review state and digest (*Asset review*) |
+| `POST reviews/round`, `POST reviews/decision` | admins and the portal's admins and owners / a named reviewer | The current round's due date, reviewers and "require approval"; a reviewer's decision (*Review rounds*) |
 | `POST reviews/publish`, `POST reviews/reopen` | owners (of the portal or this tool) | Publish an Approved review (freezes it) / start a new round (*Asset review*) |
 | `POST feedback/:id/assign`, `POST feedback/:id/state` | the portal's admins and owners, admins; the assignee and author for some states | Asset comments: assign, Open / In progress / Done / Won't change (*Asset review*) |
 | `GET annotations/counts?project=&asset=a,b` | anyone | `{ scope: 'all', counts: { a: { total, open } } }` for people who see everyone's comments, otherwise `{ scope: 'own', counts: {} }` |

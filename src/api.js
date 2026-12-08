@@ -6,7 +6,7 @@ import { ensureSchemaSoft } from './schema.js';
 import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
-import { emailMe, emailMode, maybeFlush, queueNotice, setEmailMe } from './notify.js';
+import { digestMe, emailMe, emailMode, maybeFlush, queueNotice, setDigest, setEmailMe } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
@@ -17,6 +17,7 @@ import { portalAccess, PORTALS } from './portals.js';
 import { addMentions, avatarOf, carryList, cleanMentions, cleanReview, countDigest, isMentioned, mentionsFor, reactionsFor, readReview, setReaction,
   validVersion, writeDigest, writeReview, freezeReview, reopenReview, isFrozen, FROZEN } from './review.js';
 import { isAssetComment, isPortal, publishProblem, reviewVisibility, stateProblem, statusFor } from './workflow.js';
+import { approvalProblem, decide as decideRound, ensureRound, publishRound, readRounds, reopenRound, reviewerRows, syncRound, updateRound } from './rounds.js';
 
 const TYPES = ['bug', 'design', 'content', 'idea', 'question', 'praise', 'other'];
 const PRIORITIES = ['low', 'normal', 'high', 'critical'];
@@ -544,8 +545,10 @@ async function annotations(url, env, user, isAdmin, request, role = null) {
   const digest = one && s.all ? { ...countDigest(items), ai: review && review.digest ? review.digest.ai || null : null, at: review ? review.digest_at : null } : null;
   // can_publish: owners (of the portal, or of this tool) publish an Approved review (src/workflow.js).
   const canPublish = role === 'owner' || s.role === 'owner';
+  // Review rounds (src/rounds.js): every round of this asset with its reviewers and counts.
+  const rounds = one ? await readRounds(env, s.project, one, items, items.map((it, i) => ({ ...it, author_email: results[i].author_email })), user) : [];
   return json({ scope: s.all ? 'all' : 'own', visibility: s.visibility, via: s.via, can_manage: s.manage, can_publish: canPublish, frozen: !!(review && review.frozen),
-    can_decide: role === 'owner', is_admin: isAdmin, review, digest,
+    can_decide: role === 'owner', is_admin: isAdmin, review, digest, rounds, digest_me: await digestMe(env.DB, user.email),
     me: { name: names[user.email], ...avatarOf(user.email, names[user.email]) }, items });
 }
 
@@ -640,17 +643,34 @@ async function reviews(req, env, user, isAdmin, sub, role = null) {
     const version = validVersion(b.version) ? b.version : null;
     const problem = publishProblem({ isOwner, review: current, openItems, force: b.force === true, version });
     if (problem) return json({ error: problem[1], ...(problem[2] || {}) }, problem[0]);
+    await ensureRound(env, s.project, asset);
     await freezeReview(env, user, s.project, asset, { version: version || current.version, forced: openItems.length > 0, open: openItems.length });
+    await publishRound(env, user, s.project, asset);
     return json({ review: await readReview(env, s.project, asset, true), published: true });
   }
   if (sub === 'reopen') {
     if (!isOwner) return err(403, 'Only owners can reopen a published review.');
     if (!current || current.state !== 'published') return err(409, 'Only a published review can be reopened.');
+    await ensureRound(env, s.project, asset);
     await reopenReview(env, user, s.project, asset, validVersion(b.version) ? b.version : current.published_version);
+    await reopenRound(env, user, s.project, asset, validVersion(b.version) ? b.version : current.published_version);
     return json({ review: await readReview(env, s.project, asset, true), can_set: true });
+  }
+  // A named reviewer's own decision on the current round (anyone named; src/rounds.js).
+  if (sub === 'decision') {
+    if (current && current.state === 'published') return err(409, FROZEN);
+    const p = await decideRound(env, user, s.project, asset, b.decision, b.note);
+    if (p) return err(p[0], p[1]);
+    return json({ ok: true });
   }
   if (!s.manage) return err(403, 'Only Brand admins and owners can change the review state.');
   if (current && current.state === 'published') return err(409, FROZEN);
+  // The current round's due date, "Require these reviewers to approve" and its reviewers.
+  if (sub === 'round') {
+    const p = await updateRound(env, user, s.project, asset, b, (list) => cleanMentions(list, null, env.ALLOWED_EMAIL_DOMAINS));
+    if (p) return err(p[0], p[1]);
+    return json({ ok: true });
+  }
   if (sub === 'digest') {
     const { results } = await env.DB.prepare(`SELECT f.*, (SELECT c.kind || '|' || c.author_email FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0 ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_reply
       FROM feedback f WHERE COALESCE(f.project, f.site) = ? AND f.asset = ? LIMIT 500`).bind(s.project, asset).all();
@@ -665,7 +685,12 @@ async function reviews(req, env, user, isAdmin, sub, role = null) {
   if (sub) return err(404, 'Not found');
   const clean = cleanReview(b);
   if (clean.error) return err(400, clean.error);
+  // Rounds: an older review gets its round 1 first; a round may require its named reviewers' approval.
+  const round = await ensureRound(env, s.project, asset);
+  const problem = round ? approvalProblem(round, await reviewerRows(env, round.id), clean) : null;
+  if (problem) return err(problem[0], problem[1]);
   await writeReview(env, user, s.project, asset, clean);
+  await syncRound(env, user, s.project, asset, clean);
   return json({ review: await readReview(env, s.project, asset, true), can_set: true });
 }
 async function annotationCounts(url, env, user, isAdmin, request) {
@@ -680,12 +705,13 @@ async function annotationCounts(url, env, user, isAdmin, request) {
 async function me(req, env, user, role) {
   if (req.method === 'PATCH') {
     const b = await req.json().catch(() => ({}));
-    if (typeof b.email_me !== 'boolean') return err(400, 'Send { email_me: true | false }.');
-    await setEmailMe(env.DB, user.email, b.email_me);
+    if (typeof b.email_me !== 'boolean' && typeof b.digest !== 'boolean') return err(400, 'Send { email_me: true | false } or { digest: true | false }.');
+    if (typeof b.email_me === 'boolean') await setEmailMe(env.DB, user.email, b.email_me);
+    if (typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
   } else if (req.method !== 'GET') return err(405, 'Method not allowed');
   const settings = await getSettings(env.DB);
   return json({ email: user.email, name: user.name || null, role, isAdmin: !!role,
-    email_me: await emailMe(env.DB, user.email), emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
+    email_me: await emailMe(env.DB, user.email), digest: await digestMe(env.DB, user.email), emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
 }
 
 async function settingsRoute(req, env, user, role) {

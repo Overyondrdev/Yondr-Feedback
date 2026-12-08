@@ -17,15 +17,21 @@ test('the review demo: fictional comments, a stack, shapes, a question, a mentio
   expect(r.status()).toBe(200);
   ids = (await r.json()).ids;
   await ctx.dispose();
-  expect(Object.keys(ids)).toHaveLength(14); // 11 on the first demo, 3 on the second
+  expect(Object.keys(ids)).toHaveLength(63); // 60 on the first demo (three rounds), 3 on the second
 });
 
 test('who sees what: everyone sees everyone\'s comments (the default); with "own", a Viewer sees their own, mentioned and assigned', async ({ browser }) => {
   const bea = await pageAs(browser, P.assetAdmin);
   const all = await (await call(bea, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(all.scope).toBe('all');
-  expect(all.items).toHaveLength(11);
-  expect(all.review.state).toBe('approved');
+  expect(all.items).toHaveLength(60);
+  expect(all.review.state).toBe('in_review');
+  // Review rounds (src/rounds.js): three, the current one due with six reviewers; no email addresses.
+  expect(all.rounds.map((r) => [r.number, r.state, r.current])).toEqual([[1, 'changes_requested', false], [2, 'changes_requested', false], [3, 'in_review', true]]);
+  expect(all.rounds[2].reviewers).toHaveLength(6);
+  expect(all.rounds[2].decided).toBe(3);
+  expect(all.rounds[2].due_at).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(all.rounds[0].counts.open).toBe(0);
   expect(all.can_manage).toBe(true);
   expect(all.can_publish).toBe(false); // Brand admins approve; owners publish
   expect(all.digest.text).toMatch(/^\d+ open: /);
@@ -38,7 +44,7 @@ test('who sees what: everyone sees everyone\'s comments (the default); with "own
   const val = await pageAs(browser, P.assetViewer);
   const every = await (await call(val, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(every.visibility).toBe('everyone');
-  expect(every.items).toHaveLength(11);
+  expect(every.items).toHaveLength(60);
   expect(every.can_manage).toBe(false);
   expect((await call(val, 'GET', `feedback/${ids.date}`)).status()).toBe(200);
   // The owner switches to "own" (the later hierarchy): Val sees her own and the comment assigned to her.
@@ -46,7 +52,8 @@ test('who sees what: everyone sees everyone\'s comments (the default); with "own
   expect((await call(ada, 'PATCH', 'settings', { review_visibility_assets: 'own' })).status()).toBe(200);
   const own = await (await call(val, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(own.scope).toBe('own');
-  expect(own.items.map((i) => i.id).sort()).toEqual([ids.headline, ids.qr, ids.typo].sort());
+  expect(own.items.map((i) => i.id)).toEqual(expect.arrayContaining([ids.headline, ids.qr, ids.typo]));
+  expect(own.items.every((i) => i.mine || i.assigned_to_me)).toBe(true);
   expect(own.items.find((i) => i.id === ids.qr).assigned_to_me).toBe(true);
   expect((await call(val, 'GET', `feedback/${ids.date}`)).status()).toBe(404);
   expect((await call(val, 'POST', `feedback/${ids.date}/reaction`, { value: 1 })).status()).toBe(404);
@@ -78,6 +85,28 @@ test('an owner of the library who is not an owner here manages, replies to someo
   const r = await call(lee, 'POST', `feedback/${ids.school}/comments`, { body: 'Replying as a library owner.' });
   expect(r.status()).toBe(200);
   expect((await r.json()).comments.map((c) => c.body)).toContain('Replying as a library owner.');
+  await lee.context().close();
+});
+
+test('review rounds: a named reviewer decides; the brand team sets the due date and "require approval"; the digest preference', async ({ browser }) => {
+  const colin = await pageAs(browser, P.assetContributor);
+  const body = { project: 'assets', asset: 'smprevdemo' };
+  expect((await call(colin, 'POST', 'reviews/decision', { ...body, decision: 'approved' })).status()).toBe(200);
+  let r = (await (await call(colin, 'GET', 'annotations?project=assets&asset=smprevdemo')).json()).rounds[2];
+  expect(r.reviewers.find((x) => x.me)).toMatchObject({ name: 'You', decision: 'approved' });
+  expect(r.decided).toBe(4);
+  expect((await call(colin, 'POST', 'reviews/round', { ...body, require_reviewers: true })).status()).toBe(403);
+  expect((await (await call(colin, 'PATCH', 'me', { digest: true })).json()).digest).toBe(true);
+  expect((await (await call(colin, 'PATCH', 'me', { digest: false })).json()).digest).toBe(false);
+  await colin.context().close();
+  const lee = await pageAs(browser, P.assetLibOwner);
+  expect((await call(lee, 'POST', 'reviews/round', { ...body, require_reviewers: true, due_at: '2026-12-31' })).status()).toBe(200);
+  const held = await call(lee, 'POST', 'reviews', { ...body, state: 'approved', version: 'vsmprevdemo3' });
+  expect(held.status()).toBe(409);
+  expect((await held.json()).error).toMatch(/every named reviewer/);
+  expect((await call(lee, 'POST', 'reviews/round', { ...body, require_reviewers: false })).status()).toBe(200);
+  r = (await (await call(lee, 'GET', 'annotations?project=assets&asset=smprevdemo')).json()).rounds[2];
+  expect(r).toMatchObject({ due_at: '2026-12-31', require_reviewers: false });
   await lee.context().close();
 });
 
@@ -123,15 +152,17 @@ test('assign and states: the brand team assigns (the assignee is emailed), the a
 
 test('Publish: only owners, only when Approved, open comments need force; the record is frozen and audited; Reopen', async ({ browser }) => {
   const bea = await pageAs(browser, P.assetAdmin);
-  const body = { project: 'assets', asset: 'smprevdemo', version: 'vsmprevdemo2' };
+  const body = { project: 'assets', asset: 'smprevdemo', version: 'vsmprevdemo3' };
   expect((await call(bea, 'POST', 'reviews/publish', body)).status()).toBe(403);
+  // In review: not publishable yet. Bea approves round 3.
+  expect((await call(bea, 'POST', 'reviews', { ...body, state: 'approved' })).status()).toBe(200);
   await bea.context().close();
   const oscar = await pageAs(browser, P.assetOwner);
   const blocked = await call(oscar, 'POST', 'reviews/publish', body);
   expect(blocked.status()).toBe(409);
   expect((await blocked.json()).open.length).toBeGreaterThan(0);
   const p = await (await call(oscar, 'POST', 'reviews/publish', { ...body, force: true })).json();
-  expect(p.review).toMatchObject({ state: 'published', published_version: 'vsmprevdemo2', publish_forced: true });
+  expect(p.review).toMatchObject({ state: 'published', published_version: 'vsmprevdemo3', publish_forced: true });
   const bea2 = await pageAs(browser, P.assetAdmin); // the tool's own admins may still tidy the archive; everyone else can't
   expect((await call(bea2, 'POST', `feedback/${ids.headline}/comments`, { body: 'late' })).status()).toBe(409);
   await bea2.context().close();

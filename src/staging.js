@@ -25,7 +25,7 @@
 //   - "Try it as someone else" from a portal's twin (e.g. staging-assets): an owner's form there posts here first with a
 //     `return` address on a staging-* host, so both twins act as the same test person (src/staging.js test-login).
 //   - A "STAGING · test data" ribbon on every page.
-import { REVIEW_DEMO, REVIEW_DEMO_B, TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
+import { DEMO_PHRASES, REVIEW_DEMO, REVIEW_DEMO_B, TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
 import { cleanAnchor, describeAnchor } from './anchors.js';
 import { STAGING_ORIGIN_RE } from './http.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
@@ -260,6 +260,43 @@ export function returnTo(ret, fallback) {
 }
 
 // ------------------------------------------------------------------ the asset review demo
+/**
+ * The generated part of the demo (D.generated: how many per version): fictional comments spread over both pages,
+ * deterministic. Older rounds' comments are resolved (a few Won't change); the current round has open ones, some
+ * assigned to Colin (bulk-resolvable), some In progress, and questions waiting for an answer. Pure.
+ */
+export function generatedItems(D) {
+  const out = [];
+  if (!D.generated) return out;
+  const people = ['assetViewer', 'assetContributor', 'assetAdmin', 'assetOwner', 'staff', 'other', 'assetLibOwner', 'admin'];
+  const types = ['design', 'content', 'design', 'idea', 'content', 'praise'];
+  let seed = 11;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  const versions = Object.keys(D.generated);
+  versions.forEach((on, vi) => {
+    const current = on === D.current;
+    const daysAgo = (versions.length - 1 - vi) * 3;
+    for (let k = 0; k < D.generated[on]; k++) {
+      const by = people[Math.floor(rnd() * people.length)];
+      const page = rnd() < 0.55 ? 1 : 2;
+      const x = Math.round((0.08 + rnd() * 0.84) * 1000) / 1000;
+      const y = Math.round((0.06 + rnd() * 0.86) * 1000) / 1000;
+      let status = 'done'; let assignee = null; let replies = [];
+      if (!current) status = rnd() < 0.15 ? 'wont_do' : on === 'v2' && k < 2 ? 'new' : 'done';
+      else {
+        const r = k % 6;
+        status = r === 0 ? 'in_progress' : r === 5 ? 'done' : 'new';
+        if (r === 1 || r === 2 || r === 0) assignee = 'assetContributor';
+        if (r === 3) replies = [{ by: by === 'assetAdmin' ? 'assetOwner' : 'assetAdmin', kind: 'question', body: 'Which version of this did you mean, the one on the left or the right?' }];
+      }
+      const reason = status === 'wont_do' ? 'This follows the school flyer template.' : null;
+      out.push({ key: `g-${on}-${k + 1}`, by, on, page, x, y, type: types[Math.floor(rnd() * types.length)], status, assignee, replies, reason,
+        message: DEMO_PHRASES[Math.floor(rnd() * DEMO_PHRASES.length)], ageMin: daysAgo * 1440 + 60 + k * 23 });
+    }
+  });
+  return out;
+}
+
 export const DEMO_ASSETS_BASE = 'https://staging-assets.overyondrdev.com';
 const DEMO_AR = 0.7725; // the sample flyer's pages are 1,236 × 1,600
 
@@ -279,13 +316,19 @@ async function seedOneReview(env, D, { assetsBase = DEMO_ASSETS_BASE, nowMs = Da
       .concat([env.DB.prepare('DELETE FROM feedback WHERE id = ?').bind(o.id)]));
   }
   await env.DB.prepare("DELETE FROM asset_reviews WHERE project = 'assets' AND asset = ?").bind(D.asset).run();
+  // Staging only: the demo's review rounds and their reviewers go too (src/rounds.js).
+  const { results: oldRounds } = await env.DB.prepare("SELECT id FROM review_rounds WHERE project = 'assets' AND asset = ?").bind(D.asset).all();
+  for (const r of oldRounds) await env.DB.prepare('DELETE FROM round_reviewers WHERE round_id = ?').bind(r.id).run();
+  await env.DB.prepare("DELETE FROM review_rounds WHERE project = 'assets' AND asset = ?").bind(D.asset).run();
   const email = (k) => TEST_PEOPLE[k].email;
   const url = base + D.path;
   const ids = {};
   let n = 0;
-  for (const it of D.items) {
+  const items = [...D.items, ...generatedItems(D)];
+  for (const it of items) {
     n++;
-    const at = new Date(nowMs - (D.items.length - n + 2) * 47 * 60_000).toISOString();
+    // Older rounds' comments are older (days ago); the current round's within the last day.
+    const at = new Date(nowMs - (it.ageMin || (items.length - n + 2) * 17) * 60_000).toISOString();
     const version = it.on ? D[it.on] : null;
     const anchor = it.on ? cleanAnchor({ surface: D.asset, page: it.page, x: it.x, y: it.y, w: it.w, h: it.h, shape: it.shape, x2: it.x2, y2: it.y2, points: it.points,
       version, ar: DEMO_AR, label: `Page ${it.page}` }) : null;
@@ -316,8 +359,22 @@ async function seedOneReview(env, D, { assetsBase = DEMO_ASSETS_BASE, nowMs = Da
   const rv = D.review;
   const rat = new Date(nowMs - 20 * 60_000).toISOString();
   await env.DB.prepare(`INSERT INTO asset_reviews (project, asset, state, summary, version, updated_by, updated_at, approved_by, approved_at) VALUES ('assets', ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .bind(D.asset, rv.state, rv.summary, D.v2 || D.v1, email(rv.by), rat, rv.state === 'approved' ? email(rv.by) : null, rv.state === 'approved' ? rat : null).run();
-  return { asset: D.asset, items: D.items.length, ids };
+    .bind(D.asset, rv.state, rv.summary, D[D.current], email(rv.by), rat, rv.state === 'approved' ? email(rv.by) : null, rv.state === 'approved' ? rat : null).run();
+  // Review rounds: one per version, with named reviewers and their decisions (src/rounds.js).
+  let number = 0;
+  for (const R of D.rounds || []) {
+    number++;
+    const created = new Date(nowMs - ((R.daysAgo ?? 0) + 1) * 86_400_000).toISOString();
+    const last = number === D.rounds.length;
+    const closed = last ? null : new Date(nowMs - (R.daysAgo ?? 0) * 86_400_000).toISOString();
+    const due = R.dueInDays ? new Date(nowMs + R.dueInDays * 86_400_000).toISOString().slice(0, 10) : null;
+    const row = await env.DB.prepare(`INSERT INTO review_rounds (project, asset, number, version, state, due_at, require_reviewers, summary, created_by, created_at, updated_by, updated_at, closed_at, outcome)
+      VALUES ('assets', ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?) RETURNING id`).bind(D.asset, number, D[R.on], R.state, due, last ? rv.summary : R.summary || null, email(R.by), created, email(R.by),
+      closed || rat, closed, last ? null : R.state).first();
+    await env.DB.batch(Object.entries(R.reviewers || {}).map(([who, decision], i) => env.DB.prepare(`INSERT INTO round_reviewers (round_id, email, decision, added_by, added_at, decided_at)
+      VALUES (?, ?, ?, ?, ?, ?)`).bind(row.id, email(who), decision, email(R.by), created, decision === 'pending' ? null : new Date(Date.parse(created) + (i + 1) * 3_600_000).toISOString())));
+  }
+  return { asset: D.asset, items: items.length, ids };
 }
 
 const testCookie = (value, maxAge) => `${TEST_COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
