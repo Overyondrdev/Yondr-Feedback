@@ -17,15 +17,17 @@ test('the review demo: fictional comments, a stack, shapes, a question, a mentio
   expect(r.status()).toBe(200);
   ids = (await r.json()).ids;
   await ctx.dispose();
-  expect(Object.keys(ids)).toHaveLength(11);
+  expect(Object.keys(ids)).toHaveLength(14); // 11 on the first demo, 3 on the second
 });
 
-test('who sees what: the Brand admin everything (asked of the Asset Library as the person); a Viewer only their own', async ({ browser }) => {
+test('who sees what: everyone sees everyone\'s comments (the default); with "own", a Viewer sees their own, mentioned and assigned', async ({ browser }) => {
   const bea = await pageAs(browser, P.assetAdmin);
   const all = await (await call(bea, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(all.scope).toBe('all');
   expect(all.items).toHaveLength(11);
-  expect(all.review.state).toBe('changes_requested');
+  expect(all.review.state).toBe('approved');
+  expect(all.can_manage).toBe(true);
+  expect(all.can_publish).toBe(false); // Brand admins approve; owners publish
   expect(all.digest.text).toMatch(/^\d+ open: /);
   expect(JSON.stringify(all)).not.toMatch(/@overyondr\.com/);
   const head = all.items.find((i) => i.id === ids.headline);
@@ -34,19 +36,29 @@ test('who sees what: the Brand admin everything (asked of the Asset Library as t
   await bea.context().close();
 
   const val = await pageAs(browser, P.assetViewer);
+  const every = await (await call(val, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
+  expect(every.visibility).toBe('everyone');
+  expect(every.items).toHaveLength(11);
+  expect(every.can_manage).toBe(false);
+  expect((await call(val, 'GET', `feedback/${ids.date}`)).status()).toBe(200);
+  // The owner switches to "own" (the later hierarchy): Val sees her own and the comment assigned to her.
+  const ada = await pageAs(browser, P.owner);
+  expect((await call(ada, 'PATCH', 'settings', { review_visibility_assets: 'own' })).status()).toBe(200);
   const own = await (await call(val, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(own.scope).toBe('own');
-  expect(own.items.map((i) => i.id).sort()).toEqual([ids.headline, ids.typo].sort());
-  expect(own.digest).toBeNull();
-  expect(own.review.state).toBe('changes_requested');
+  expect(own.items.map((i) => i.id).sort()).toEqual([ids.headline, ids.qr, ids.typo].sort());
+  expect(own.items.find((i) => i.id === ids.qr).assigned_to_me).toBe(true);
   expect((await call(val, 'GET', `feedback/${ids.date}`)).status()).toBe(404);
   expect((await call(val, 'POST', `feedback/${ids.date}/reaction`, { value: 1 })).status()).toBe(404);
+  expect((await call(ada, 'PATCH', 'settings', { review_visibility_assets: 'everyone' })).status()).toBe(200);
+  await ada.context().close();
   // A thread Colin was mentioned in is his to see and answer.
   await val.context().close();
   const colin = await pageAs(browser, P.assetContributor);
   const c = await (await call(colin, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
   expect(c.items.map((i) => i.id)).toContain(ids.phone);
-  expect((await (await call(colin, 'GET', `feedback/${ids.phone}`)).json()).access.via).toBe('mention');
+  // (it is also assigned to him, which comes first)
+  expect((await (await call(colin, 'GET', `feedback/${ids.phone}`)).json()).access.via).toBe('assignee');
   await colin.context().close();
 });
 
@@ -55,21 +67,62 @@ test('Agree / Disagree, an @mention that emails the colleague once, and the auth
   const r = await (await call(bea, 'POST', `feedback/${ids.weight}/reaction`, { value: -1 })).json();
   expect(r.reactions.mine).toBe(-1);
   expect(r.reactions.people.some((p) => p.name === 'You' && p.value === -1)).toBe(true);
-  const reply = await call(bea, 'POST', `feedback/${ids.qr}/comments`, { body: 'Val, can you check the print margins with the printer?', mentions: [P.assetViewer] });
+  const reply = await call(bea, 'POST', `feedback/${ids.clear}/comments`, { body: 'Val, can you check the clear space with the printer?', mentions: [P.assetViewer] });
   expect(reply.status()).toBe(200);
   await bea.context().close();
   await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.assetViewer && /mentioned you on Sample flyer: Review demo/.test(m.subject)).length).toBe(1);
   const mail = (await outbox()).find((m) => m.to_email === P.assetViewer);
-  expect(mail.text).toContain(`${ASSETS}/a/smprevdemo?comment=${ids.qr}`);
+  expect(mail.text).toContain(`${ASSETS}/a/smprevdemo?comment=${ids.clear}`);
 
   const val = await pageAs(browser, P.assetViewer);
-  expect((await (await call(val, 'GET', `feedback/${ids.qr}`)).json()).access.via).toBe('mention');
-  expect((await call(val, 'PATCH', `feedback/${ids.qr}`, { status: 'done' })).status()).toBe(403);
+  // With visibility "everyone" she sees it anyway (with "own" the mention would let her: unit-tested); not hers to resolve.
+  expect((await (await call(val, 'GET', `feedback/${ids.clear}`)).json()).access.via).toBe('everyone');
+  expect((await call(val, 'PATCH', `feedback/${ids.clear}`, { status: 'done' })).status()).toBe(403);
   const done = await (await call(val, 'PATCH', `feedback/${ids.headline}`, { status: 'done' })).json();
+  // The author's own comment; another person's isn't theirs to resolve.
+  expect((await call(val, 'PATCH', `feedback/${ids.date}`, { status: 'done' })).status()).toBe(403);
   expect(done.item.status).toBe('done');
   expect((await (await call(val, 'PATCH', `feedback/${ids.headline}`, { status: 'reviewing' })).json()).item.status).toBe('reviewing');
   expect((await call(val, 'POST', 'reviews', { project: 'assets', asset: 'smprevdemo', state: 'approved' })).status()).toBe(403);
   await val.context().close();
+});
+
+test('assign and states: the brand team assigns (the assignee is emailed), the assignee moves it on, Won\'t change needs a reason', async ({ browser }) => {
+  const bea = await pageAs(browser, P.assetAdmin);
+  expect((await call(bea, 'POST', `feedback/${ids.date}/assign`, { email: P.assetContributor })).status()).toBe(200);
+  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.assetContributor && /assigned you a comment/.test(m.subject)).length).toBe(1);
+  expect((await call(bea, 'POST', `feedback/${ids.overall}/state`, { state: 'wont_change' })).status()).toBe(400);
+  expect((await (await call(bea, 'POST', `feedback/${ids.overall}/state`, { state: 'wont_change', reason: 'Keeping this layout.' })).json()).item.status).toBe('wont_do');
+  await bea.context().close();
+  const colin = await pageAs(browser, P.assetContributor);
+  expect((await call(colin, 'POST', `feedback/${ids.headline}/state`, { state: 'in_progress' })).status()).toBe(403);
+  expect((await call(colin, 'POST', `feedback/${ids.date}/assign`, { email: P.assetContributor })).status()).toBe(403);
+  expect((await (await call(colin, 'POST', `feedback/${ids.date}/state`, { state: 'in_progress' })).json()).item.status).toBe('in_progress');
+  expect((await (await call(colin, 'POST', `feedback/${ids.date}/state`, { state: 'done' })).json()).item.status).toBe('done');
+  await colin.context().close();
+});
+
+test('Publish: only owners, only when Approved, open comments need force; the record is frozen and audited; Reopen', async ({ browser }) => {
+  const bea = await pageAs(browser, P.assetAdmin);
+  const body = { project: 'assets', asset: 'smprevdemo', version: 'vsmprevdemo2' };
+  expect((await call(bea, 'POST', 'reviews/publish', body)).status()).toBe(403);
+  await bea.context().close();
+  const oscar = await pageAs(browser, P.assetOwner);
+  const blocked = await call(oscar, 'POST', 'reviews/publish', body);
+  expect(blocked.status()).toBe(409);
+  expect((await blocked.json()).open.length).toBeGreaterThan(0);
+  const p = await (await call(oscar, 'POST', 'reviews/publish', { ...body, force: true })).json();
+  expect(p.review).toMatchObject({ state: 'published', published_version: 'vsmprevdemo2', publish_forced: true });
+  const bea2 = await pageAs(browser, P.assetAdmin); // the tool's own admins may still tidy the archive; everyone else can't
+  expect((await call(bea2, 'POST', `feedback/${ids.headline}/comments`, { body: 'late' })).status()).toBe(409);
+  await bea2.context().close();
+  expect((await call(oscar, 'POST', 'reviews', { project: 'assets', asset: 'smprevdemo', state: 'in_review' })).status()).toBe(409);
+  const r = await (await call(oscar, 'POST', 'reviews/reopen', body)).json();
+  expect(r.review.state).toBe('in_review');
+  expect(r.review.published_by_name).toBe('Oscar O.');
+  // The second demo asset can't be published: it is in Changes requested.
+  expect((await call(oscar, 'POST', 'reviews/publish', { project: 'assets', asset: 'smprevdemob', force: true })).status()).toBe(409);
+  await oscar.context().close();
 });
 
 test('the review state and the digest: only the brand team changes them; the digest has counts without names', async ({ browser }) => {

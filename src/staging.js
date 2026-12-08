@@ -25,7 +25,7 @@
 //   - "Try it as someone else" from a portal's twin (e.g. staging-assets): an owner's form there posts here first with a
 //     `return` address on a staging-* host, so both twins act as the same test person (src/staging.js test-login).
 //   - A "STAGING · test data" ribbon on every page.
-import { REVIEW_DEMO, TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
+import { REVIEW_DEMO, REVIEW_DEMO_B, TEST_EMAILS, TEST_PEOPLE, TEST_ITEMS, TEST_PROJECT, TEST_PATH } from './test-people.js';
 import { cleanAnchor, describeAnchor } from './anchors.js';
 import { STAGING_ORIGIN_RE } from './http.js';
 import { loginUrl, readCookie, verifySession, yondrUser, SESSION_AUDIENCE, SESSION_ISSUER } from './yondr-session.js';
@@ -263,12 +263,16 @@ export function returnTo(ret, fallback) {
 export const DEMO_ASSETS_BASE = 'https://staging-assets.overyondrdev.com';
 const DEMO_AR = 0.7725; // the sample flyer's pages are 1,236 × 1,600
 
-/** Replace the review demo's comments (only those on its sample asset) with the fictional ones in REVIEW_DEMO. */
-export async function seedReview(env, { assetsBase = DEMO_ASSETS_BASE, nowMs = Date.now() } = {}) {
+/** Replace the review demos' comments (only those on their sample assets) with the fictional ones in REVIEW_DEMO(_B). */
+export async function seedReview(env, opts = {}) {
   if (!isStaging(env)) throw new Error('not staging');
   await ensureSchema(env.DB);
+  const a = await seedOneReview(env, REVIEW_DEMO, opts);
+  const b = await seedOneReview(env, REVIEW_DEMO_B, opts);
+  return { ...a, ids: { ...a.ids, ...b.ids }, second: { asset: b.asset, items: b.items } };
+}
+async function seedOneReview(env, D, { assetsBase = DEMO_ASSETS_BASE, nowMs = Date.now() } = {}) {
   const base = /^https:\/\/staging-[a-z0-9-]+\.overyondrdev\.com$/.test(assetsBase) ? assetsBase : DEMO_ASSETS_BASE;
-  const D = REVIEW_DEMO;
   const { results: old } = await env.DB.prepare("SELECT id FROM feedback WHERE project = 'assets' AND asset = ?").bind(D.asset).all();
   for (const o of old) {
     await env.DB.batch(['comments', 'votes', 'activity', 'mentions', 'author_notices'].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE feedback_id = ?`).bind(o.id))
@@ -287,9 +291,11 @@ export async function seedReview(env, { assetsBase = DEMO_ASSETS_BASE, nowMs = D
       version, ar: DEMO_AR, label: `Page ${it.page}` }) : null;
     const carry = (it.carry || []).map((v) => D[v]);
     const row = await env.DB.prepare(`INSERT INTO feedback (created_at, updated_at, author_email, site, project, asset, asset_label, url, path, page_title, type, priority,
-        status, message, tags, context, anchor_json, anchor_text, anchor_carry) VALUES (?, ?, ?, 'assets', 'assets', ?, ?, ?, ?, ?, ?, 'normal', ?, ?, '[]', '{}', ?, ?, ?) RETURNING id`)
+        status, message, tags, context, anchor_json, anchor_text, anchor_carry, assignee, decision_reason, decided_by, decided_at)
+        VALUES (?, ?, ?, 'assets', 'assets', ?, ?, ?, ?, ?, ?, 'normal', ?, ?, '[]', '{}', ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
       .bind(at, at, email(it.by), D.asset, D.label, url, D.path, `${D.label} · Asset Library`, it.type, it.status, it.message,
-        anchor ? JSON.stringify(anchor) : null, anchor ? describeAnchor(anchor) : null, carry.length ? JSON.stringify(carry) : null).first();
+        anchor ? JSON.stringify(anchor) : null, anchor ? describeAnchor(anchor) : null, carry.length ? JSON.stringify(carry) : null,
+        it.assignee ? email(it.assignee) : null, it.reason || null, it.reason ? email(it.reasonBy || 'assetAdmin') : null, it.reason ? at : null).first();
     ids[it.key] = row.id;
     const stmts = [env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .bind(row.id, email(it.by), 'created', JSON.stringify({ type: it.type, project: 'assets', asset: D.asset, seed: 'review-demo' }), at)];
@@ -298,17 +304,19 @@ export async function seedReview(env, { assetsBase = DEMO_ASSETS_BASE, nowMs = D
       score += v;
       stmts.push(env.DB.prepare('INSERT INTO votes (feedback_id, email, value, created_at) VALUES (?, ?, ?, ?)').bind(row.id, email(who), v, at));
     }
-    (it.replies || []).forEach((r, i) => {
+    const replies = [...(it.replies || []), ...(it.reason ? [{ by: it.reasonBy || 'assetAdmin', body: `Won’t change: ${it.reason}` }] : [])];
+    replies.forEach((r, i) => {
       const rat = new Date(Date.parse(at) + (i + 1) * 9 * 60_000).toISOString();
       stmts.push(env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at, kind) VALUES (?, ?, ?, 0, ?, ?)').bind(row.id, email(r.by), r.body, rat, r.kind || null));
     });
     for (const m of it.mentions || []) stmts.push(env.DB.prepare('INSERT INTO mentions (feedback_id, email, by_email, comment_id, created_at) VALUES (?, ?, ?, NULL, ?)').bind(row.id, email(m), email(it.by), at));
-    stmts.push(env.DB.prepare('UPDATE feedback SET score = ?, comment_count = ? WHERE id = ?').bind(score, (it.replies || []).length, row.id));
+    stmts.push(env.DB.prepare('UPDATE feedback SET score = ?, comment_count = ? WHERE id = ?').bind(score, replies.length, row.id));
     await env.DB.batch(stmts);
   }
   const rv = D.review;
-  await env.DB.prepare(`INSERT INTO asset_reviews (project, asset, state, summary, version, updated_by, updated_at) VALUES ('assets', ?, ?, ?, ?, ?, ?)`)
-    .bind(D.asset, rv.state, rv.summary, D.v2, email(rv.by), new Date(nowMs - 20 * 60_000).toISOString()).run();
+  const rat = new Date(nowMs - 20 * 60_000).toISOString();
+  await env.DB.prepare(`INSERT INTO asset_reviews (project, asset, state, summary, version, updated_by, updated_at, approved_by, approved_at) VALUES ('assets', ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(D.asset, rv.state, rv.summary, D.v2 || D.v1, email(rv.by), rat, rv.state === 'approved' ? email(rv.by) : null, rv.state === 'approved' ? rat : null).run();
   return { asset: D.asset, items: D.items.length, ids };
 }
 

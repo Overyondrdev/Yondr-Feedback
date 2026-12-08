@@ -144,9 +144,15 @@ test('the asset review demo: fictional comments on the sample flyer, with reacti
   assert.equal(rows.length, 11);
   assert.ok(rows.every((x) => x.url === 'https://staging-assets.overyondrdev.com/a/smprevdemo'));
   assert.equal(rows.filter((x) => x.anchor_json).length, 10);
-  assert.equal(rows.filter((x) => x.status === 'done').length, 1);
+  assert.equal(rows.filter((x) => x.status === 'done').length, 2);
+  assert.equal(rows.filter((x) => x.status === 'in_progress').length, 1);
+  assert.equal(rows.filter((x) => x.assignee).length, 2);
+  assert.match(rows.find((x) => x.status === 'wont_do').decision_reason, /standard headline weight/);
   assert.ok(rows.some((x) => JSON.parse(x.anchor_json || '{}').shape === 'arrow'));
-  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemo'").get().state, 'changes_requested');
+  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemo'").get().state, 'approved');
+  // The second demo asset, in Changes requested.
+  assert.equal(r.data.second.items, 3);
+  assert.equal(env.DB.sqlite.prepare("SELECT state FROM asset_reviews WHERE asset = 'smprevdemob'").get().state, 'changes_requested');
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM mentions').get().n, 1);
   assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM comments WHERE kind = 'question'").get().n, 1);
 });

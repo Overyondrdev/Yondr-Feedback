@@ -22,3 +22,12 @@ CREATE TABLE IF NOT EXISTS asset_reviews (
   PRIMARY KEY (project, asset)
 );
 ALTER TABLE feedback ADD COLUMN anchor_carry TEXT;  -- JSON array of later versions the thread was carried forward to
+-- The review record (src/workflow.js): approval, and Publish, which freezes the review (state 'published').
+ALTER TABLE asset_reviews ADD COLUMN approved_by TEXT;
+ALTER TABLE asset_reviews ADD COLUMN approved_at TEXT;
+ALTER TABLE asset_reviews ADD COLUMN published_by TEXT;
+ALTER TABLE asset_reviews ADD COLUMN published_at TEXT;
+ALTER TABLE asset_reviews ADD COLUMN published_version TEXT;
+ALTER TABLE asset_reviews ADD COLUMN publish_forced INTEGER;
+ALTER TABLE asset_reviews ADD COLUMN open_at_publish INTEGER;
+-- feedback.status may also be 'in_progress' (asset comments: Open → In progress → Done / Won't change).

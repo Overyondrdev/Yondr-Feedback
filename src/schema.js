@@ -124,7 +124,7 @@ export const SCHEMA = [
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     feedback_id INTEGER NOT NULL,
     recipient TEXT NOT NULL,
-    kind TEXT NOT NULL,                  -- status | comment | mention (asset review: recipient = the person mentioned)
+    kind TEXT NOT NULL,                  -- status | comment | mention | assigned (asset review: recipient = the person mentioned or assigned)
     detail TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     sent_at TEXT,
@@ -156,7 +156,7 @@ export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS asset_reviews (
     project TEXT NOT NULL,
     asset TEXT NOT NULL,
-    state TEXT NOT NULL,
+    state TEXT NOT NULL,                 -- in_review | changes_requested | approved | published (frozen; src/workflow.js)
     summary TEXT,
     version TEXT,
     updated_by TEXT NOT NULL,
@@ -215,6 +215,15 @@ export const ADDED_COLUMNS = [
   // Asset review (2026-12): anchor_carry = JSON array of later asset versions a pinned thread was carried forward to
   // ("still applies to v2"); the anchor itself is never rewritten. NULL = only the version it was left on.
   ['feedback', 'anchor_carry', 'TEXT'],
+  // Asset review, the review record (2026-12, src/workflow.js): who approved and when; Publish freezes it with who
+  // published, when, which version, and how many comments were still open ("Publish anyway" = publish_forced 1).
+  ['asset_reviews', 'approved_by', 'TEXT'],
+  ['asset_reviews', 'approved_at', 'TEXT'],
+  ['asset_reviews', 'published_by', 'TEXT'],
+  ['asset_reviews', 'published_at', 'TEXT'],
+  ['asset_reviews', 'published_version', 'TEXT'],
+  ['asset_reviews', 'publish_forced', 'INTEGER'],
+  ['asset_reviews', 'open_at_publish', 'INTEGER'],
 ];
 
 // Run after the columns exist.

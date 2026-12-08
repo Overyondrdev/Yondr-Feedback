@@ -16,7 +16,7 @@ export const WINDOW_MS = 60 * 60_000;         // one email per item per hour
 export const EXPIRE_MS = 3 * 24 * 60 * 60_000; // news older than 3 days that never went out is dropped
 export const FROM = 'feedback@overyondrdev.com';
 export const FROM_NAME = 'Yondr Feedback';
-const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', done: 'Done', wont_do: 'Won’t do', later: 'Later',
   implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
 // Owner decisions that are not news for the author: parking an item (Later) and starting to build it (owner's rule,
 // 4 Dec 2026: "Later sends nothing"; the author hears when it is live).
@@ -56,7 +56,7 @@ export async function setEmailMe(db, email, on) {
  */
 export function isNews(item, actor, kind, detail = {}) {
   // Asset review: a colleague @mentioned on a thread (detail.to) hears about it once (src/review.js addMentions).
-  if (kind === 'mention') return !!item && /^[^@\s]+@[^@\s]+$/.test(detail.to || '') && String(actor || '').toLowerCase() !== detail.to && !!String(detail.body || '').trim();
+  if (kind === 'mention' || kind === 'assigned') return !!item && /^[^@\s]+@[^@\s]+$/.test(detail.to || '') && String(actor || '').toLowerCase() !== detail.to && !!String(detail.body || '').trim();
   if (!item || !/^[^@\s]+@[^@\s]+$/.test(item.author_email || '')) return false;
   if (actor && String(actor).toLowerCase() === item.author_email) return false; // their own change
   if (kind === 'status') return !!detail.to && detail.from !== detail.to && !QUIET.includes(detail.to) && !(detail.from === 'later' && detail.to === 'new');
@@ -69,8 +69,8 @@ export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { fl
   try {
     if (emailMode(env) === 'off' || !isNews(item, actor, kind, detail)) return false;
     const d = kind === 'comment' ? { body: clip(detail.body, 600), by: detail.by || 'team', ...(detail.question ? { question: true } : {}) }
-      : kind === 'mention' ? { body: clip(detail.body, 600), by: clip(detail.by || 'A colleague', 80) } : { from: detail.from, to: detail.to };
-    const recipient = kind === 'mention' ? detail.to : item.author_email;
+      : kind === 'mention' || kind === 'assigned' ? { body: clip(detail.body, 600), by: clip(detail.by || 'A colleague', 80) } : { from: detail.from, to: detail.to };
+    const recipient = kind === 'mention' || kind === 'assigned' ? detail.to : item.author_email;
     await env.DB.prepare('INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, ?, ?, ?)')
       .bind(item.id, recipient, kind, JSON.stringify(d), new Date().toISOString()).run();
     if (!flush) return true;
@@ -86,7 +86,7 @@ export async function queueNotice(env, ctx, item, actor, kind, detail = {}, { fl
 /** The email for one item's news. Pure. notices: author_notices rows (oldest first) with parsed `detail`. */
 export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
   // Someone @mentioned the recipient on a thread that isn't theirs (asset review).
-  if (notices.length && notices.every((n) => n.kind === 'mention')) return composeMention(item, notices, dateFmt);
+  if (notices.length && notices.every((n) => n.kind === 'mention' || n.kind === 'assigned')) return composeMention(item, notices, dateFmt);
   const statuses = notices.filter((n) => n.kind === 'status');
   const comments = notices.filter((n) => n.kind === 'comment');
   const first = statuses[0];
@@ -130,9 +130,11 @@ export function composeEmail(item, notices, { dateFmt = (iso) => iso } = {}) {
 function composeMention(item, notices, dateFmt) {
   const where = item.asset_label || PROJECTS[item.project || item.site] || 'a Yondr asset';
   const first = notices[0].detail;
-  const subject = `${clip(first.by, 60)} mentioned you on ${clip(where, 60)}`;
-  const lines = ['Hello,', '', `You were mentioned in a comment on ${where}:`, `"${clip(item.title || item.message, 120)}"`, ''];
-  for (const n of notices) lines.push(`${n.detail.by} (${dateFmt(n.created_at)}):`, `  ${n.detail.body}`);
+  const assigned = notices.some((n) => n.kind === 'assigned');
+  const subject = assigned ? `${clip(first.by, 60)} assigned you a comment on ${clip(where, 60)}` : `${clip(first.by, 60)} mentioned you on ${clip(where, 60)}`;
+  const lines = ['Hello,', '', assigned ? `A comment on ${where} was assigned to you:` : `You were mentioned in a comment on ${where}:`, `"${clip(item.title || item.message, 120)}"`, ''];
+  for (const n of notices) if (n.kind === 'mention') lines.push(`${n.detail.by} (${dateFmt(n.created_at)}):`, `  ${n.detail.body}`);
+  if (assigned) lines.push('Mark it In progress when you start and Done when it is handled, right on the asset.');
   lines.push('', /^https:\/\//.test(item.url || '') ? `To see the thread and reply, open ${commentLink(item)}` : 'Open the asset to see the thread and reply.', '',
     'You can turn these emails off in the feedback panel under My feedback.', '— Yondr Feedback');
   const text = lines.join('\n');
@@ -189,9 +191,11 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
     if (!claim.meta || claim.meta.changes !== ids.length) continue;
     const item = await db.prepare('SELECT * FROM feedback WHERE id = ?').bind(fid).first();
     // News for the author, or (asset review) for someone still mentioned on the item.
-    const mentionOnly = list.every((n) => n.kind === 'mention');
+    // (or, asset review, the person a comment is assigned to)
+    const mentionOnly = list.every((n) => n.kind === 'mention' || n.kind === 'assigned');
     const stillThere = item && (mentionOnly
-      ? item.author_email !== recipient && !!(await db.prepare('SELECT 1 AS m FROM mentions WHERE feedback_id = ? AND email = ?').bind(fid, recipient).first())
+      ? (item.assignee === recipient && list.some((n) => n.kind === 'assigned'))
+        || (item.author_email !== recipient && !!(await db.prepare('SELECT 1 AS m FROM mentions WHERE feedback_id = ? AND email = ?').bind(fid, recipient).first()))
       : item.author_email === recipient);
     if (!stillThere) { await settle('gone'); continue; }
     if (!(await emailMe(db, recipient))) { await settle('off'); out.off++; continue; }

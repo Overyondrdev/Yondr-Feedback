@@ -4,7 +4,7 @@
 import test, { beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
-import { resetSchemaCache } from '../src/schema.js';
+import { applySchema, resetSchemaCache } from '../src/schema.js';
 import { cleanAnchor, describeAnchor } from '../src/anchors.js';
 import { resetPortalCache } from '../src/portals.js';
 import { resetNameCache } from '../src/people.js';
@@ -49,13 +49,17 @@ function fakePortal() {
 let env;
 let sent;
 const origFetch = globalThis.fetch;
-beforeEach(() => {
+beforeEach(async () => {
   resetSchemaCache();
   resetPortalCache();
   portalCalls = [];
   portalMode = 'up';
   sent = [];
   env = { DB: fakeD1(), SHOTS: fakeKV(), YONDR_AUTH_PUBLIC_JWK: JSON.stringify(pub), ALLOWED_EMAIL_DOMAINS: 'overyondr.com', ASSET_LIBRARY: fakePortal(), RESEND_API_KEY: 're_test' };
+  // These tests describe the "own" review visibility (the later hierarchy); the default "everyone" is tested in
+  // test/workflow.test.js.
+  await applySchema(env.DB);
+  env.DB.sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES ('review_visibility_assets', 'own', 'x')").run();
   resetNameCache();
   env.DIRECTORY = { async get() { return { people: [{ name: 'Val Viewer', email: VIEWER }, { name: 'Colin Contributor', email: OTHER }, { name: 'Bea Brand', email: BRAND }] }; } };
   globalThis.fetch = async (url, init = {}) => { sent.push({ url: String(url), body: JSON.parse(init.body || '{}') }); return Response.json({ id: 'm1' }); };

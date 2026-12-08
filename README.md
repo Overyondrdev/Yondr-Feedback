@@ -232,7 +232,29 @@ What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is 
   `digest` (counts by page and kind, open questions, `text`). `POST reviews/digest` adds `ai`: one Workers AI sentence
   grouping the open comments into themes (only the messages, emails masked; no names or ids). If AI fails, the counts
   still come back.
-- `GET annotations` also returns `me: { name, initials, hue }`, `can_decide` (owners of this tool) and `is_admin`.
+- `GET annotations` also returns `me: { name, initials, hue }`, `can_decide` (owners of this tool), `is_admin`,
+  `visibility`, `can_manage`, `can_publish` and `frozen`.
+- **Visibility** (owner, 7 Dec 2026: *"for now, until we get the tool working how we need it to work, allow everyone to
+  see everyones comments and feedback. We will create a hierarchy later."*): the setting `review_visibility_<portal>`
+  (Settings card in the dashboard; owners change it): **`everyone`** (default) = every signed-in person reads, replies
+  to and reacts on every comment on that portal's assets; **`own`** = the earlier rule (the portal's admins and owners
+  see all; others their own, threads they were @mentioned in and comments assigned to them). Enforced by the API.
+- **The human workflow** (`src/workflow.js`; asset comments only, site feedback keeps Implement / Later / Deny / Reject):
+  `POST feedback/:id/assign { email | null }` (the portal's admins and owners, the tool's admins; the person is emailed
+  "… assigned you a comment on …" and sees `assigned_to_me`; items carry `assignee_person: { name, initials, hue }`,
+  never the email) and `POST feedback/:id/state { state: open | in_progress | done | wont_change, reason? }`: the brand
+  team sets any state; the assignee marks In progress or Done; the author resolves their own and reopens it. **Won't
+  change** needs a reason, posted as a reply the author sees (status `wont_do`, `decision_reason`). New status value
+  `in_progress`.
+- **Approve and Publish**: only admins and the portal's admins and owners set the review state (Approved records
+  `approved_by` / `approved_at`). `POST reviews/publish { project, asset, version, force? }`: **owners only** (of the
+  portal or of this tool), **only when Approved** (and the approved version); open or in-progress comments are returned
+  (409) unless `force` ("Publish anyway"). It **freezes** the review (`state: 'published'`, `published_by`, `published_at`,
+  `published_version`, `publish_forced`, `open_at_publish`; activity `review_published`): every comment on the asset is
+  read-only history (409 for new comments, replies, reactions, states and review changes, except for this tool's own
+  admins tidying the archive). The portal then publishes the asset (the Asset Library: `publish_review`). `POST
+  reviews/reopen { version }` (owners) starts a new round; the last publication stays on record (`review_reopened`).
+
 
 ### JavaScript API
 
@@ -558,6 +580,7 @@ People & access → **Settings** (admins see it; **only owners change it**; `GET
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Staff can see everyone's feedback on a page (`page_visibility`: `own` / `staff`) | `own` (off) | On: the widget's *On this page* tab and +1 (above). Off: everyone sees only their own feedback. |
+| Everyone sees all comments on the Asset Library's assets (`review_visibility_assets`: `everyone` / `own`) | `everyone` (on) | *Asset review*: on, every signed-in person sees every comment on an asset; off, the brand team sees all and others their own. |
 
 The card also says whether emails to authors are on.
 
@@ -659,6 +682,8 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
 | `POST feedback/:id/reaction` | anyone who can see the item | `{ value: 1 \| -1 \| 0 }` → `{ id, reactions }` (*Asset review*) |
 | `GET reviews?project=&asset=`, `POST reviews`, `POST reviews/digest` | anyone / admins and the portal's admins and owners | An asset's review state and digest (*Asset review*) |
+| `POST reviews/publish`, `POST reviews/reopen` | owners (of the portal or this tool) | Publish an Approved review (freezes it) / start a new round (*Asset review*) |
+| `POST feedback/:id/assign`, `POST feedback/:id/state` | the portal's admins and owners, admins; the assignee and author for some states | Asset comments: assign, Open / In progress / Done / Won't change (*Asset review*) |
 | `GET annotations/counts?project=&asset=a,b` | anyone | `{ scope: 'all', counts: { a: { total, open } } }` for people who see everyone's comments, otherwise `{ scope: 'own', counts: {} }` |
 | `GET feedback/page?project=&path=&asset=` | anyone | With `page_visibility = staff`: `{ enabled: true, items: [{ id, project, asset, asset_label, path, type, priority, status, title, message, score, comment_count, created_at, mine, author_name, my_vote }] }` (no email addresses); otherwise `{ enabled: false, items: [] }` |
 | `GET settings` / `PATCH settings` | admins / owners | `{ settings: { page_visibility }, emails_on, email_mode }` / `{ page_visibility: 'own' \| 'staff' }` |

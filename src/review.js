@@ -14,7 +14,7 @@ import { queueNotice } from './notify.js';
 import { soft } from './resilience.js';
 
 export const REVIEW_STATES = ['in_review', 'changes_requested', 'approved'];
-export const REVIEW_LABEL = { in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved' };
+export const REVIEW_LABEL = { in_review: 'In review', changes_requested: 'Changes requested', approved: 'Approved', published: 'Published' };
 export const CLOSED = ['done', 'wont_do', 'later', 'rejected', 'already_fixed'];
 export const MAX_MENTIONS = 10;
 const VERSION_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
@@ -180,19 +180,27 @@ export async function aiLine(env, items) {
 export async function readReview(env, project, asset, withDigest) {
   const r = await env.DB.prepare('SELECT * FROM asset_reviews WHERE project = ? AND asset = ?').bind(project, asset).first();
   if (!r) return null;
-  const by = (await namesFor(env, [r.updated_by]))[r.updated_by];
+  const names = await namesFor(env, [r.updated_by, r.approved_by, r.published_by].filter(Boolean));
+  const by = names[r.updated_by];
   let digest = null;
   try { digest = withDigest && r.digest_json ? JSON.parse(r.digest_json) : null; } catch { digest = null; }
   return { state: r.state, label: REVIEW_LABEL[r.state] || r.state, summary: r.summary, version: r.version, updated_at: r.updated_at,
-    updated_by_name: by, updated_by: avatarOf(r.updated_by, by), digest, digest_at: withDigest ? r.digest_at : null };
+    updated_by_name: by, updated_by: avatarOf(r.updated_by, by), digest, digest_at: withDigest ? r.digest_at : null,
+    // The review record (src/workflow.js): approval and, once published, the frozen facts.
+    approved_by_name: r.approved_by ? names[r.approved_by] : null, approved_at: r.approved_at || null,
+    published_by_name: r.published_by ? names[r.published_by] : null, published_at: r.published_at || null,
+    published_version: r.published_version || null, publish_forced: !!r.publish_forced, open_at_publish: r.open_at_publish ?? null,
+    frozen: r.state === 'published' };
 }
 
 /** Change an asset's review state (the caller checked who may). */
 export async function writeReview(env, user, project, asset, clean) {
   const before = await env.DB.prepare('SELECT state FROM asset_reviews WHERE project = ? AND asset = ?').bind(project, asset).first();
+  const at = now();
   await env.DB.prepare(`INSERT INTO asset_reviews (project, asset, state, summary, version, updated_by, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(project, asset) DO UPDATE SET state = excluded.state, summary = excluded.summary, version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at`)
-    .bind(project, asset, clean.state, clean.summary, clean.version, user.email, now()).run();
+    .bind(project, asset, clean.state, clean.summary, clean.version, user.email, at).run();
+  if (clean.state === 'approved') await env.DB.prepare('UPDATE asset_reviews SET approved_by = ?, approved_at = ? WHERE project = ? AND asset = ?').bind(user.email, at, project, asset).run();
   await soft('activity log (review_state)', () => env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (NULL, ?, ?, ?, ?)')
     .bind(user.email, 'review_state', JSON.stringify({ project, asset, from: before ? before.state : null, to: clean.state, version: clean.version }), now()).run());
 }
@@ -207,3 +215,27 @@ export async function writeDigest(env, project, asset, items) {
   if (exists) await env.DB.prepare('UPDATE asset_reviews SET digest_json = ?, digest_at = ? WHERE project = ? AND asset = ?').bind(JSON.stringify(digest), at, project, asset).run();
   return { ...digest, at };
 }
+
+/** Publish: freeze the review (the caller checked publishProblem). */
+export async function freezeReview(env, user, project, asset, { version, forced, open }) {
+  const at = now();
+  await env.DB.prepare(`UPDATE asset_reviews SET state = 'published', published_by = ?, published_at = ?, published_version = ?, publish_forced = ?, open_at_publish = ?,
+    updated_by = ?, updated_at = ? WHERE project = ? AND asset = ?`).bind(user.email, at, version || null, forced ? 1 : 0, open, user.email, at, project, asset).run();
+  await soft('activity log (review_published)', () => env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (NULL, ?, ?, ?, ?)')
+    .bind(user.email, 'review_published', JSON.stringify({ project, asset, version: version || null, forced: !!forced, open }), at).run());
+}
+/** Reopen review: a new round (In review) on a version; the last publication stays on record. */
+export async function reopenReview(env, user, project, asset, version) {
+  const at = now();
+  await env.DB.prepare(`UPDATE asset_reviews SET state = 'in_review', version = ?, summary = NULL, approved_by = NULL, approved_at = NULL, updated_by = ?, updated_at = ?
+    WHERE project = ? AND asset = ?`).bind(version || null, user.email, at, project, asset).run();
+  await soft('activity log (review_reopened)', () => env.DB.prepare('INSERT INTO activity (feedback_id, actor, action, detail, created_at) VALUES (NULL, ?, ?, ?, ?)')
+    .bind(user.email, 'review_reopened', JSON.stringify({ project, asset, version: version || null }), at).run());
+}
+/** Is feedback on this asset closed (its review published)? */
+export async function isFrozen(env, project, asset) {
+  if (!project || !asset) return false;
+  const r = await env.DB.prepare("SELECT 1 AS f FROM asset_reviews WHERE project = ? AND asset = ? AND state = 'published'").bind(project, asset).first();
+  return !!r;
+}
+export const FROZEN = 'Feedback on this asset is closed: it was published. An owner can reopen the review.';

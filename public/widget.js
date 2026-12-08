@@ -165,7 +165,7 @@
     praise: 'What do you like about this?',
     other: 'What’s on your mind?',
   };
-  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
+  var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', done: 'Done', wont_do: 'Won’t do', later: 'Later',
     implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
   var ABOUT = [['portal', 'Both or general'], ['v1', 'V1'], ['v2', 'V2']];
   var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
