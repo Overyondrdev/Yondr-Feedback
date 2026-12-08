@@ -22,7 +22,7 @@ const STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 
 // Owner decisions that are not news for the author: parking an item (Later) and starting to build it (owner's rule,
 // 4 Dec 2026: "Later sends nothing"; the author hears when it is live).
 export const QUIET = ['later', 'implementing'];
-const PROJECTS = { v1: 'the website (V1)', v2: 'the website (V2)', portal: 'the Dev Portal', ads: 'the ad library', requests: 'Marketing requests',
+const PROJECTS = { v1: 'the website (V1)', v2: 'the website (V2)', v3: 'the website (V3)', portal: 'the Dev Portal', ads: 'the ad library', requests: 'Marketing requests',
   cards: 'Christmas cards', assets: 'the Asset Library' };
 
 export function emailMode(env) {

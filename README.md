@@ -30,7 +30,7 @@ sign-in cookie only reaches the API from those hosts, and the API only answers t
 | `data-project` | the host's first label (`ads.overyondrdev.com` → `ads`; `overyondrdev.com`/`www` → `portal`) | Which site or tool the feedback is about. Lowercase letters, digits, hyphens; up to 40. |
 | `data-asset` | none | A default asset id: all feedback from this page is about that item unless the person removes it. |
 | `data-asset-label` | none | The asset's human name, shown to the person and in the admin. |
-| `data-toolbar` | off | `website` = the website preview toolbar (All versions, V1/V2 switch, Tour, Give feedback) and the first-visit tour. Only for the website (V1, V2, portal). |
+| `data-toolbar` | off | `website` = the website preview toolbar (All versions, V1/V2/V3 switch, Tour, Give feedback) and the first-visit tour. Only for the website (V1, V2, V3, portal). |
 | `data-position` | `right` | Where the launcher tab sits: `right`, `left`, or `none` (no tab; open it from your own button). |
 | `data-errors` | on | `off` = don't report this page's JavaScript errors (see *Browser errors*). |
 
@@ -333,13 +333,14 @@ function RequestPage({ request }) {
 <script src="https://feedback.overyondrdev.com/widget.js" data-project="v1" data-toolbar="website" defer></script>
 ```
 
-`data-project` is `v1`, `v2` or `portal`. On V1/V2 the toolbar pushes the page down 44 px (top-pinned fixed/sticky
-elements move below it) and links to the sibling hosts (`v1.`, `v2.`, the apex). The tour is 6 short steps: welcome,
+`data-project` is `v1`, `v2`, `v3` or `portal` (the admin shows `v3` as "Website V3", the design concept on
+`v3.overyondrdev.com`). On V1/V2/V3 the toolbar pushes the page down 44 px (top-pinned fixed/sticky
+elements move below it) and links to the sibling hosts (`v1.`, `v2.`, `v3.`, the apex). The tour is 6 short steps: welcome,
 the top bar (portal: pick a version), Give feedback, then it **opens the feedback tool** and points at the type buttons,
 **Screenshot** and **Point at it** (ending with Done or Try it now). It is offered on a person's
 first 3 visits (visit = back after 30+ min), once per visit; finishing ends it; the 1st skip points at the Tour button
 and offers to resume next visit; the 2nd skip is final; part-way tours are still offered after visit 3. State is the
-`yfb_tour` cookie on `.overyondrdev.com`. On the portal, the form asks whether feedback is about V1, V2 or both, and any
+`yfb_tour` cookie on `.overyondrdev.com`. On the portal, the form asks whether feedback is about V1, V2, V3 or all of them, and any
 `[data-yfb-tour]` element replays the tour.
 
 ## What people get

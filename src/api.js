@@ -29,7 +29,7 @@ const CLOSED_SQL = "('done', 'wont_do', 'later', 'rejected', 'already_fixed')";
 const MAX_SHOTS = 6;
 const MAX_SHOT_BYTES = 8 * 1024 * 1024;
 
-// A project is the site or tool feedback is about: v1, v2, portal, ads, requests, cards, ...
+// A project is the site or tool feedback is about: v1, v2, v3, portal, ads, requests, cards, ...
 export const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 export function cleanProject(v) {
   const p = String(v ?? '').trim().toLowerCase();
@@ -742,7 +742,7 @@ async function summarize(env, user) {
   const projects = [...new Set(results.map((f) => f.project))];
   const prompt = `You are helping the Yondr team decide what to work on next.
 Below is internal feedback from Yondr staff. Each item names its project (v1 = the current website rebuilt, v2 = the website
-redesign, portal = the website in general, ads = the ad library, requests = marketing requests, cards = Christmas cards;
+redesign, v3 = a new website design concept, portal = the website in general, ads = the ad library, requests = marketing requests, cards = Christmas cards;
 other names are other internal tools) and either the page path or the specific asset (an ad, a request, a design) it is about.
 Group it into clear themes, judge impact (high/medium/low) from priority, votes, how many people raised it and how it affects visitors, and recommend concrete next steps.
 Respond with ONLY valid JSON, no markdown, matching:
