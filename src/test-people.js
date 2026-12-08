@@ -16,6 +16,9 @@ export const TEST_PEOPLE = {
   assetContributor: { email: 'colin.contrib@overyondr.com', name: 'Colin Contributor', role: null },
   assetAdmin: { email: 'bea.brand@overyondr.com', name: 'Bea Brand-admin', role: null },
   assetOwner: { email: 'oscar.owner@overyondr.com', name: 'Oscar Owner', role: 'owner' },
+  // An owner of the Asset Library who is NOT an owner or admin here, as the real owners are on staging: the asset review
+  // is tested across both tools the way they use it (owner's review, 8 Dec 2026).
+  assetLibOwner: { email: 'lee.libowner@overyondr.com', name: 'Lee Library-owner', role: null },
 };
 
 export const TEST_EMAILS = Object.values(TEST_PEOPLE).map((p) => p.email);

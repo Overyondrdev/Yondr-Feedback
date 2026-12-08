@@ -8,7 +8,7 @@ import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
 import { emailMe, emailMode, maybeFlush, queueNotice, setEmailMe } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
-import { namesFor } from './people.js';
+import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
 import { opsRoles } from './ops-roles.js';
 import { checkItem, decide, OWNER_ONLY } from './decide.js';
@@ -136,6 +136,14 @@ async function canSeeVia(env, request, user, isAdmin, id) {
   if (await isMentioned(env, id, user.email)) return { fb, via: 'mention' };
   return null;
 }
+/**
+ * The signed-in person's own name from their session when the people directory has none (e.g. a real account on the
+ * staging twin, which has no directory): their own avatar then shows their initials, not "?" (owner's review, 8 Dec 2026).
+ */
+function withOwnName(names, user) {
+  if (user && user.email && user.name && (!names[user.email] || names[user.email] === shortName(''))) names[user.email] = shortName(user.name);
+  return names;
+}
 /** The assignee as the asset review shows it (a name and avatar, never an email address). */
 function assigneeOf(fb, user, names) {
   if (!fb.assignee) return { assignee_person: null, assigned_to_me: false };
@@ -250,7 +258,7 @@ async function getFeedback(id, env, user, isAdmin, request = null) {
     env.DB.prepare('SELECT * FROM activity WHERE feedback_id = ? ORDER BY created_at').bind(id),
   ]);
   // Names from the people directory (never needed to show an email address in the threads on an asset).
-  const names = await namesFor(env, [...new Set([fb.author_email, ...com.results.map((c) => c.author_email), ...(fb.assignee ? [fb.assignee] : [])])]);
+  const names = withOwnName(await namesFor(env, [...new Set([user.email, fb.author_email, ...com.results.map((c) => c.author_email), ...(fb.assignee ? [fb.assignee] : [])])]), user);
   const nameOf = (e) => (e === user.email ? 'You' : e === 'yondr-ops' ? 'Yondr Ops' : names[e]);
   const [reactions, mentioned] = await Promise.all([reactionsFor(env, [id], user.email), mentionsFor(env, [id])]);
   const own = fb.author_email === user.email;
@@ -502,7 +510,7 @@ async function annotations(url, env, user, isAdmin, request, role = null) {
       (SELECT COUNT(*) FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0) AS replies,
       (SELECT c.kind || '|' || c.author_email FROM comments c WHERE c.feedback_id = f.id AND c.internal = 0 ORDER BY c.created_at DESC, c.id DESC LIMIT 1) AS last_reply
     FROM feedback f WHERE ${where.join(' AND ')} ORDER BY f.created_at ASC, f.id ASC LIMIT 500`).bind(...args).all();
-  const names = await namesFor(env, [...new Set([user.email, ...results.map((r) => r.author_email), ...results.map((r) => r.assignee).filter(Boolean)])]);
+  const names = withOwnName(await namesFor(env, [...new Set([user.email, ...results.map((r) => r.author_email), ...results.map((r) => r.assignee).filter(Boolean)])]), user);
   const ids = results.map((r) => r.id);
   const [reactions, mentioned] = await Promise.all([reactionsFor(env, ids, user.email), mentionsFor(env, ids)]);
   const items = results.map((r) => {

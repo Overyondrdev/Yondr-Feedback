@@ -62,6 +62,25 @@ test('who sees what: everyone sees everyone\'s comments (the default); with "own
   await colin.context().close();
 });
 
+// Owner's review, 8 Dec 2026: "I can't reply to someone else's comment". The real owners are owners of the Asset Library
+// but not of this tool: Lee is the same, so the cross-tool path (this tool asks the library's my-role as the person) is
+// what is tested. (The Asset Library's e2e/review.spec.mjs does the same with real clicks in its viewer.)
+test('an owner of the library who is not an owner here manages, replies to someone else\'s comment and may publish', async ({ browser }) => {
+  const lee = await pageAs(browser, P.assetLibOwner);
+  const all = await (await call(lee, 'GET', 'annotations?project=assets&asset=smprevdemo')).json();
+  expect(all.via).toBe('portal');
+  expect(all.can_manage).toBe(true);
+  expect(all.can_publish).toBe(true);
+  expect(all.is_admin).toBe(false);
+  const t = await (await call(lee, 'GET', `feedback/${ids.school}`)).json();
+  expect(t.item.mine).toBe(false);
+  expect(t.access).toMatchObject({ via: 'portal', can_assign: true, frozen: false });
+  const r = await call(lee, 'POST', `feedback/${ids.school}/comments`, { body: 'Replying as a library owner.' });
+  expect(r.status()).toBe(200);
+  expect((await r.json()).comments.map((c) => c.body)).toContain('Replying as a library owner.');
+  await lee.context().close();
+});
+
 test('Agree / Disagree, an @mention that emails the colleague once, and the author resolving their own', async ({ browser }) => {
   const bea = await pageAs(browser, P.assetAdmin);
   const r = await (await call(bea, 'POST', `feedback/${ids.weight}/reaction`, { value: -1 })).json();

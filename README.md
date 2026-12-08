@@ -208,7 +208,9 @@ pages), and hides the widget's tab there with `YondrFeedback.setPosition('none')
 
 What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is unchanged, `src/portals.js`):
 - **Avatars**: each item and reply carries `author: { initials, hue }` (initials from the directory name; `hue` 0–11, a
-  stable colour per person; never an email address or a photo).
+  stable colour per person; never an email address or a photo). When the directory has no name for the signed-in person
+  (a real account on the staging twin, which has no directory), their own name comes from their session, so their own
+  comments don't show "?" (owner's review, 8 Dec 2026).
 - **Shapes** on an anchor: an area (`w`, `h`), an **arrow** (`shape: 'arrow'`, tail `x2`, `y2`; the tip is the spot) or a
   freehand **highlight** (`shape: 'pen'`, `points`, at most 80). The spot text says "arrow to …" / "highlight at …".
 - **Agree / Disagree**: `POST feedback/:id/reaction { value: 1 | -1 | 0 }`, for anyone who can see the item. Stored in
@@ -591,7 +593,8 @@ The card also says whether emails to authors are on.
 **https://staging-feedback.overyondrdev.com** (`env.staging` in `wrangler.jsonc`), with its own D1
 `yondr-feedback-staging` and KV `yondr-feedback-screenshots-staging`, fictional people only (`src/test-people.js`: Ada
 Owner, Ben Admin, Cy Staff, Dee New, and the Asset Library twin's Val Viewer, Colin Contributor, Bea Brand-admin and
-Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here too), a red **STAGING** ribbon on the admin and staging pages, and:
+Oscar Owner, so its end-to-end tests can pin comments; Oscar is an owner here too; and Lee Library-owner, an owner of
+the library who is NOT an owner or admin here, the way the real owners use staging), a red **STAGING** ribbon on the admin and staging pages, and:
 
 - **CORS**: staging answers only `https://staging-*.overyondrdev.com` (the portals' staging twins and its own pages), so
   a staging portal can load `https://staging-feedback.overyondrdev.com/widget.js`; live sites can't write into staging.
