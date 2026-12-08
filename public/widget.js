@@ -138,11 +138,12 @@
   var BASE = CFG.base;
   var API = CFG.api;
   var PROJECT = CFG.project;
-  // Website mode (data-toolbar="website"): the V1/V2 preview toolbar, the tour and the version chooser on the portal.
+  // Website mode (data-toolbar="website"): the V1/V2/V3 preview toolbar, the tour and the version chooser on the portal.
   var WEBSITE = CFG.toolbar === 'website';
-  var SITE = PROJECT === 'v1' || PROJECT === 'v2' ? PROJECT : 'portal';
+  var VERSIONS = ['v1', 'v2', 'v3'];
+  var SITE = VERSIONS.indexOf(PROJECT) >= 0 ? PROJECT : 'portal';
   var defaultAsset = CFG.asset;
-  var PROJECT_NAMES = { v1: 'V1', v2: 'V2', portal: 'Website', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards' };
+  var PROJECT_NAMES = { v1: 'V1', v2: 'V2', v3: 'V3', portal: 'Website', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards' };
   function projectName(p) { return PROJECT_NAMES[p] || p; }
   var TYPES = [
     ['bug', 'Bug', 'Something is broken or not working'],
@@ -166,7 +167,7 @@
   };
   var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', done: 'Done', wont_do: 'Won’t do', later: 'Later',
     implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
-  var ABOUT = [['portal', 'Both or general'], ['v1', 'V1'], ['v2', 'V2']];
+  var ABOUT = [['portal', 'All or general'], ['v1', 'V1'], ['v2', 'V2'], ['v3', 'V3']];
   var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
 
   /* yfb-profiles:start (pure; tested by test/widget-profiles.test.js) */
@@ -797,12 +798,12 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   refreshMine();
   setInterval(function () { if (!document.hidden) refreshMine(); }, 60000);
 
-  // ------------------------------------------------------------------ toolbar (V1 and V2 only)
-  // A slim bar across the top: back to the version page, a V1/V2 switch and a Give feedback button.
+  // ------------------------------------------------------------------ toolbar (V1, V2 and V3 only)
+  // A slim bar across the top: back to the version page, a V1/V2/V3 switch and a Give feedback button.
   // The page is pushed down by BAR_H; fixed/sticky elements pinned to the top are moved below the bar.
   var BAR_H = 44;
   var bar = null, barFb = null, offsetStyle = null, shifted = [], offsetOn = false;
-  function siteUrl(sub) { return location.protocol + '//' + (sub ? sub + '.' : '') + location.host.replace(/^(v[12]|www)\./, '') + '/'; }
+  function siteUrl(sub) { return location.protocol + '//' + (sub ? sub + '.' : '') + location.host.replace(/^(v[1-3]|www)\./, '') + '/'; }
   function setOffset(on) {
     if (!bar) return;
     offsetOn = on;
@@ -844,7 +845,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
         el('div', { class: 'wm' }, [el('img', { src: BASE + '/brand/yondr-lichen.svg', alt: 'Yondr' }), el('span', { text: 'Website preview' })]),
         el('a', { class: 'b-back', href: siteUrl(''), html: ICON.chevron }, [el('span', { class: 'l', text: 'All versions' }), el('span', { class: 's', text: 'Versions' })]),
       ]),
-      el('div', { class: 'b-switch', role: 'group', 'aria-label': 'Switch version' }, ['v1', 'v2'].map(function (v) {
+      el('div', { class: 'b-switch', role: 'group', 'aria-label': 'Switch version' }, VERSIONS.map(function (v) {
         return el('a', { href: v === SITE ? location.pathname : siteUrl(v), 'aria-current': v === SITE ? 'page' : false,
           title: v === SITE ? 'You’re on ' + v.toUpperCase() : 'Open ' + v.toUpperCase() + ' (home page)', text: v.toUpperCase() });
       })),
@@ -913,17 +914,17 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
     ];
     if (SITE === 'portal') return [
       { wide: true, logo: true, eyebrow: 'Welcome', title: 'The Yondr website preview',
-        text: 'Two versions of our website, private to the team. A quick look at how to get around and give feedback.' },
+        text: 'Three versions of our website, private to the team. A quick look at how to get around and give feedback.' },
       { target: function () { return document.querySelector('.cards') || document.querySelector('main'); }, eyebrow: 'Choose', title: 'Pick a version',
-        text: 'V1 is today’s site. V2 is the redesign, still in progress.' },
+        text: 'V1 is today’s site. V2 is the redesign, still in progress. V3 is a new design concept.' },
       { target: function () { return document.querySelector('[data-yfb-open]') || launcher; }, eyebrow: 'Feedback', title: 'Give feedback',
         text: 'Here, or in the top bar of any page.' },
     ].concat(tool);
     return [
-      { wide: true, logo: true, eyebrow: 'Welcome', title: SITE === 'v1' ? 'This is V1: today’s site, rebuilt' : 'This is V2: the redesign, in progress',
+      { wide: true, logo: true, eyebrow: 'Welcome', title: SITE === 'v1' ? 'This is V1: today’s site, rebuilt' : SITE === 'v3' ? 'This is V3: a new design concept' : 'This is V2: the redesign, in progress',
         text: 'A quick look at how to get around and give feedback.' },
       { target: function () { return bar; }, eyebrow: 'Get around', title: 'Use the top bar',
-        text: 'Switch between V1 and V2, or go back to all versions.' },
+        text: 'Switch between V1, V2 and V3, or go back to all versions.' },
       { target: function () { return barFb; }, eyebrow: 'Feedback', title: 'Spot something? Click Give feedback',
         text: 'It’s on every page.' },
     ].concat(tool);

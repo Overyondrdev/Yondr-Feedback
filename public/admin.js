@@ -22,7 +22,7 @@
   var STEPS = [['queued', 'Queued'], ['building', 'Building'], ['awaiting_approval', 'Ready for your approval'], ['publishing', 'Publishing'], ['live', 'Live']];
   var PRIORITY = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Critical' };
   // Known projects get a friendly name; any other project id is shown as is.
-  var PROJECTS = { v1: 'V1', v2: 'V2', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards', assets: 'Asset Library' };
+  var PROJECTS = { v1: 'V1', v2: 'V2', v3: 'Website V3', portal: 'Website (both / general)', ads: 'Ad library', requests: 'Marketing requests', cards: 'Christmas cards', assets: 'Asset Library' };
   function projectName(p) { return PROJECTS[p] || p; }
   function projectOf(i) { return i.project || i.site; }
   // A tool's own names for the types and its topics ("Which part?"), as the widget shows them (PROFILES in

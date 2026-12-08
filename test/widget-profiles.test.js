@@ -15,7 +15,7 @@ test('the server, the admin and Yondr Ops still know exactly the seven stored ty
 });
 
 test('other projects keep the default options', () => {
-  for (const p of ['v1', 'v2', 'portal', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
+  for (const p of ['v1', 'v2', 'v3', 'portal', 'general', 'constructor', 'toString']) assert.equal(profileFor(p), null, p);
 });
 
 test('Marketing requests: own labels, every one stored as an existing type; "Something’s broken" is a bug', () => {
