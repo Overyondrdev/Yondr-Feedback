@@ -1,10 +1,22 @@
-// D1 schema for the feedback tool. Applied idempotently on the first request of each isolate, so a fresh database
-// needs no manual migration and the existing `yondr-feedback` database (created by the website Worker) is upgraded in
-// place. Every change must be ADDITIVE and IDEMPOTENT: the website Worker may still read and write the same database.
+// D1 schema for the feedback tool. Applied idempotently when the database is older than this code (SCHEMA_VERSION), so
+// a fresh database needs no manual migration and the existing `yondr-feedback` database (created by the website Worker)
+// is upgraded in place. The first request of each isolate reads one row (schema_meta) instead of running the whole
+// DDL: on 9 Dec 2026 the old per-isolate check (30 sequential D1 round trips, ~500 cold starts a day) made Ops' 5-minute
+// call take 1.5–7 s and tripped the deep check. Every change must be ADDITIVE and IDEMPOTENT: the website Worker may still read and write the same database.
 // Keep migrations/*.sql in sync (they document the same statements for `wrangler d1 execute`).
 import { sleep } from './resilience.js';
 
+// Bump SCHEMA_VERSION whenever SCHEMA, ADDED_COLUMNS or AFTER change (test/schema.test.js fails until you do): the
+// stored version decides whether an isolate runs the DDL. It only ever goes up (a rollback never lowers it).
+export const SCHEMA_VERSION = 1;
+
 export const SCHEMA = [
+  // One row per key; schema_version = the SCHEMA_VERSION last applied in full.
+  `CREATE TABLE IF NOT EXISTS schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL,
@@ -275,9 +287,12 @@ export const AFTER = [
 ];
 
 async function addMissingColumns(db) {
+  // One PRAGMA per table (not per column), all in one round trip.
+  const tables = [...new Set(ADDED_COLUMNS.map(([t]) => t))];
+  const infos = await db.batch(tables.map((t) => db.prepare(`PRAGMA table_info(${t})`)));
+  const have = new Map(tables.map((t, i) => [t, new Set(((infos[i] && infos[i].results) || []).map((c) => c.name))]));
   for (const [table, col, type] of ADDED_COLUMNS) {
-    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
-    if (results.some((c) => c.name === col)) continue;
+    if (have.get(table).has(col)) continue;
     try {
       await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`).run();
     } catch (e) {
@@ -287,16 +302,47 @@ async function addMissingColumns(db) {
   }
 }
 
-export async function applySchema(db) {
+// Record the version in the same batch as AFTER, so it is written only once everything before it succeeded. Never lowers it.
+const RECORD_VERSION = `INSERT INTO schema_meta (key, value, updated_at) VALUES ('schema_version', ?, ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+  WHERE CAST(schema_meta.value AS INTEGER) < CAST(excluded.value AS INTEGER)`;
+
+export async function applySchema(db, version = SCHEMA_VERSION) {
   await db.batch(SCHEMA.map((s) => db.prepare(s)));
   await addMissingColumns(db);
-  await db.batch(AFTER.map((s) => db.prepare(s)));
+  await db.batch([...AFTER.map((s) => db.prepare(s)), db.prepare(RECORD_VERSION).bind(String(version), new Date().toISOString())]);
+}
+
+/** The schema version stored in the database; 0 when there is none yet (or no schema_meta table). */
+export async function storedVersion(db) {
+  try {
+    const row = await db.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").first();
+    const n = row ? parseInt(row.value, 10) : 0;
+    return Number.isFinite(n) ? n : 0;
+  } catch (e) {
+    if (/no such table/i.test(String(e && e.message))) return 0;
+    throw e;
+  }
+}
+
+/** One cheap read; the full DDL only when the database is older than this code. Exported for tests. */
+export async function upgradeIfNeeded(db, { version = SCHEMA_VERSION, tries = 3, wait = sleep } = {}) {
+  let have;
+  for (let i = 1; ; i++) {
+    try { have = await storedVersion(db); break; } catch (e) {
+      if (i >= tries) throw e;
+      await wait(150 * i * i);
+    }
+  }
+  if (have >= version) return { applied: false, version: have };
+  await applyWithRetry(db, { tries, wait, version });
+  return { applied: true, version };
 }
 
 /** applySchema(), retried: D1 now and then answers "internal error" for a moment (Asset Library, 4 Dec 2026). */
-export async function applyWithRetry(db, { tries = 3, wait = sleep } = {}) {
+export async function applyWithRetry(db, { tries = 3, wait = sleep, version = SCHEMA_VERSION } = {}) {
   for (let i = 1; ; i++) {
-    try { return await applySchema(db); } catch (e) {
+    try { return await applySchema(db, version); } catch (e) {
       if (i >= tries) throw e;
       await wait(150 * i * i);
     }
@@ -304,9 +350,13 @@ export async function applyWithRetry(db, { tries = 3, wait = sleep } = {}) {
 }
 
 let ready = null;
-/** Create missing tables/columns once per isolate. */
+/**
+ * Once per isolate: read the stored schema version and, only if it is older than SCHEMA_VERSION, create missing
+ * tables/columns. Concurrent first requests share one promise; two isolates upgrading at once is safe (every statement
+ * is idempotent, a duplicate column is ignored, the version only goes up).
+ */
 export function ensureSchema(db) {
-  if (!ready) ready = applyWithRetry(db).catch((e) => { ready = null; throw e; });
+  if (!ready) ready = upgradeIfNeeded(db).catch((e) => { ready = null; throw e; });
   return ready;
 }
 /**

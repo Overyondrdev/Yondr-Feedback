@@ -45,6 +45,11 @@ export async function emailMe(db, email) {
   const r = await db.prepare('SELECT email_me FROM notify_prefs WHERE email = ?').bind(email).first();
   return !r || r.email_me !== 0;
 }
+/** Both of a person's email choices from one read: { email_me, digest } (no row = emails on, no digest). */
+export async function prefsFor(db, email) {
+  const r = await db.prepare('SELECT * FROM notify_prefs WHERE email = ?').bind(email).first();
+  return { email_me: !r || r.email_me !== 0, digest: !!(r && r.digest === 1) };
+}
 /** Daily digest instead of one email per comment (asset review; owner's second review, 8 Dec 2026)? No row = no. */
 export async function digestMe(db, email) {
   const r = await db.prepare('SELECT digest FROM notify_prefs WHERE email = ?').bind(email).first().catch(() => null);
@@ -204,12 +209,30 @@ const utc = (iso) => {
 };
 export { utc as formatUtc };
 
+/** Is there anything for flushNotices to do? One query: pending notices, or reviewers whose round is due today/tomorrow. */
+export async function hasWork(db, nowMs = Date.now()) {
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const tomorrow = new Date(nowMs + 86_400_000).toISOString().slice(0, 10);
+  try {
+    const r = await db.prepare(`SELECT EXISTS (SELECT 1 FROM author_notices WHERE sent_at IS NULL) AS pending,
+      EXISTS (SELECT 1 FROM round_reviewers rr JOIN review_rounds r ON r.id = rr.round_id WHERE rr.decision = 'pending'
+        AND rr.reminded_at IS NULL AND r.closed_at IS NULL AND r.due_at IS NOT NULL AND r.due_at >= ? AND r.due_at <= ?) AS due`)
+      .bind(today, tomorrow).first();
+    return !!(r && (r.pending || r.due));
+  } catch (e) {
+    console.error('notify check failed; flushing anyway', e && e.message);
+    return true;
+  }
+}
+
 /** Send every item's news that is due (nothing sent for that item and person in the last hour). */
 export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } = {}) {
   const mode = emailMode(env);
   const out = { sent: 0, off: 0, waiting: 0, failed: 0, expired: 0 };
   if (mode === 'off') return out;
   const db = env.DB;
+  // Nothing waiting and no review due soon (the usual case): one read, then done.
+  if (!(await hasWork(db, nowMs))) return out;
   const now = new Date(nowMs).toISOString();
   const exp = await db.prepare("UPDATE author_notices SET sent_at = ?, outcome = 'expired' WHERE sent_at IS NULL AND created_at < ?")
     .bind(now, new Date(nowMs - EXPIRE_MS).toISOString()).run();

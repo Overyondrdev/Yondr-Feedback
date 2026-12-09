@@ -10,6 +10,8 @@
 //                          { ..., event: progress, state } where an Implement stands (src/decide.js applyProgress);
 //                          state "live" only confirms a verified fix (it never makes an item live by itself).
 //   POST /api/ops/notify   sends author emails that were waiting for their hour (src/notify.js), from Ops' 5-minute run.
+//   GET  /api/ops/health   Ops' deep check (deep:feedback): one `SELECT 1` on the feedback table, timed; answers
+//                          { ok, db_ms } and nothing else (no personal data). No schema check, no other work.
 // Changes made here are never reported back to Ops (no loop).
 import { formatUtc, queueNotice, flushNotices } from './notify.js';
 import { applyProgress, applyValidity } from './decide.js';
@@ -17,7 +19,7 @@ import { PROGRESS_STATES } from './decisions.js';
 
 export const OPS_ACTOR = 'yondr-ops';
 const parseJson = (t) => { try { return t ? JSON.parse(t) : null; } catch { return null; } };
-export const OPS_ROUTES = new Set(['POST /api/ops/autofix', 'POST /api/ops/notify']);
+export const OPS_ROUTES = new Set(['POST /api/ops/autofix', 'POST /api/ops/notify', 'GET /api/ops/health']);
 export const EVENTS = ['verified', 'reverted', 'rejected', 'progress', 'validity'];
 // An item an owner closed (Denied, Later, Rejected, Already fixed) keeps its status; a note goes to the team instead.
 const KEEP = ['wont_do', 'later', 'rejected', 'already_fixed'];
@@ -120,4 +122,16 @@ export async function applyOpsEvent(env, ctx, body) {
 /** POST /api/ops/notify: send the author emails that are due. */
 export async function opsFlush(env) {
   return { status: 200, body: { ok: true, ...(await flushNotices(env)) } };
+}
+
+/** GET /api/ops/health: does the feedback database answer, and how fast? { ok, db_ms } only. */
+export async function opsHealth(env) {
+  const started = Date.now();
+  try {
+    await env.DB.prepare('SELECT 1 AS ok FROM feedback LIMIT 1').first();
+    return { status: 200, body: { ok: true, db_ms: Date.now() - started } };
+  } catch (e) {
+    console.error('ops health', e && (e.message || e));
+    return { status: 503, body: { ok: false, db_ms: Date.now() - started } };
+  }
 }

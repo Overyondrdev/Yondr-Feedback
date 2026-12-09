@@ -6,7 +6,7 @@ import { ensureSchemaSoft } from './schema.js';
 import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
-import { digestMe, emailMe, emailMode, maybeFlush, queueNotice, setDigest, setEmailMe } from './notify.js';
+import { digestMe, emailMode, prefsFor, maybeFlush, queueNotice, setDigest, setEmailMe } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
@@ -709,9 +709,10 @@ async function me(req, env, user, role) {
     if (typeof b.email_me === 'boolean') await setEmailMe(env.DB, user.email, b.email_me);
     if (typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
   } else if (req.method !== 'GET') return err(405, 'Method not allowed');
-  const settings = await getSettings(env.DB);
+  // In parallel: the settings and this person's email choices (one row, src/notify.js prefsFor).
+  const [settings, prefs] = await Promise.all([getSettings(env.DB), prefsFor(env.DB, user.email)]);
   return json({ email: user.email, name: user.name || null, role, isAdmin: !!role,
-    email_me: await emailMe(env.DB, user.email), digest: await digestMe(env.DB, user.email), emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
+    email_me: prefs.email_me, digest: prefs.digest, emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
 }
 
 async function settingsRoute(req, env, user, role) {

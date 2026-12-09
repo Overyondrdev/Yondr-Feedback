@@ -4,6 +4,7 @@
 //   /admin            the admin dashboard (sign-in required; non-admins see "Admins only")
 //   /api/*            the feedback API (sign-in required; CORS + CSRF rules in ./http.js)
 //   POST /api/ops/*   Yondr Ops, server to server: X-Ops-Token instead of a sign-in, plus the CSRF rule (./opsync.js)
+//   GET /api/ops/health  Yondr Ops' deep check: X-Ops-Token only, { ok, db_ms } (./opsync.js)
 //   /__staging/*      the staging twin's tools (STAGING = "1" only; a plain 404 in production; ./staging.js)
 // Every other request needs a valid Yondr sign-in (yondr_session cookie): pages redirect to the sign-in page,
 // the API answers 401 JSON. Static files are bundled into the script (src/static.generated.js, from public/).
@@ -12,7 +13,7 @@ import { currentUser } from './auth.js';
 import { corsHeaders, csrfProblem, preflight, withHeaders } from './http.js';
 import { FILES } from './static.generated.js';
 import { loginUrl } from './yondr-session.js';
-import { applyOpsEvent, hasOpsToken, opsFlush, OPS_ROUTES } from './opsync.js';
+import { applyOpsEvent, hasOpsToken, opsFlush, opsHealth, OPS_ROUTES } from './opsync.js';
 import { ensureSchema } from './schema.js';
 import { isStaging, stagingRoute, withRibbon } from './staging.js';
 
@@ -117,6 +118,11 @@ async function handle(request, env, ctx) {
     const problem = csrfProblem(request, env);
     if (problem) return jsonError(403, problem);
     try {
+      // The health probe measures the database alone: no schema check, no other work.
+      if (path === '/api/ops/health') {
+        const r = await opsHealth(env);
+        return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...COMMON, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+      }
       await ensureSchema(env.DB);
       const r = path === '/api/ops/autofix' ? await applyOpsEvent(env, ctx, await request.json().catch(() => null)) : await opsFlush(env);
       return new Response(JSON.stringify(r.body), { status: r.status, headers: { ...COMMON, 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
