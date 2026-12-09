@@ -543,7 +543,7 @@ owner's name. Later, Rejected and Already fixed count as closed, like Done and W
 ### From Ops
 
 Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <OPS_INGEST_TOKEN>`, `X-Yondr-Feedback:
-1` and `Origin: https://ops.overyondrdev.com` (no sign-in cookie; the token opens only these two routes,
+1` and `Origin: https://ops.overyondrdev.com` (no sign-in cookie; the token opens only these three routes,
 `src/opsync.js`):
 
 - `POST /api/ops/autofix` `{ feedback_id, autofix_id, event, live_since? }`. `verified` → status **Done** and a public
@@ -559,7 +559,11 @@ Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <O
   outcome or progress event keeps the stored `implement_json.state` in step.
 - `POST /api/ops/autofix` `{ feedback_id, event: "validity", validity: { result, summary, evidence, checked_at, commits } }`:
   Ops' daily "Still valid?" result (no `autofix_id`); Fixed closes an item still in review as Already fixed.
-- `POST /api/ops/notify`: sends author emails that waited for their hour.
+- `POST /api/ops/notify`: sends author emails that waited for their hour. With nothing waiting and no review due, one
+  read and done.
+- `GET /api/ops/health` (token only; no Origin or CSRF header needed): Ops' deep check `deep:feedback`. One
+  `SELECT 1 … FROM feedback LIMIT 1`, timed, no schema check; answers `{ ok: true, db_ms }` (200) or `{ ok: false }`
+  (503) and nothing else. Without the right token: 401.
 
 In the admin, each item's details have an **Auto-fix** row linking to its status in Ops
 (`https://ops.overyondrdev.com/#autofix/feedback/<id>`), where admins see the timeline, can mark it objective or
@@ -691,8 +695,13 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `ops_syncs` | Auto-fix events Ops reported (`autofix_id`, `event`), so a retry changes nothing twice |
 | `activity` actions | also `setting_changed` and `ops_autofix` (actor `yondr-ops`) |
 
-`src/schema.js` applies the schema on the first request of each isolate. Changes must be **additive and idempotent**
-(new nullable columns via `ADDED_COLUMNS`, `CREATE … IF NOT EXISTS`); `migrations/` documents the same SQL.
+`src/schema.js` checks the schema on the first request of each isolate with **one read** of `schema_meta`
+(`schema_version`); it runs the DDL (tables, missing columns, indexes, backfill) only when the stored version is older
+than `SCHEMA_VERSION`, then records the new version in the same batch (the version only goes up). **Changing `SCHEMA`,
+`ADDED_COLUMNS` or `AFTER` means bumping `SCHEMA_VERSION`** (`test/schema-version.test.js` fails until you do and
+update its fingerprint). Before December 2026 every cold start ran the whole DDL: about 30 sequential D1 round trips,
+1.5–7 s, often enough to trip Ops' deep check (`migrations/0011_schema_meta.sql`). Changes must be **additive and
+idempotent** (new nullable columns via `ADDED_COLUMNS`, `CREATE … IF NOT EXISTS`); `migrations/` documents the same SQL.
 The 2026-11 upgrade added `project`, `asset`, `asset_label` and backfilled `project` from `site`; browser-error
 reporting added the three `client_error*` tables (`migrations/0003_client_errors.sql`); 2026-12 added
 `feedback.section_json` (`migrations/0004_section.sql`) and the nullable `feedback.topic`
@@ -722,7 +731,7 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 | `POST feedback/:id/comments`, `POST feedback/:id/vote` | author, admin, or the portal's admins and owners (comments) | Reply (`internal` for admins; `kind: 'question'` = a follow-up question, from anyone but the author) / vote. With `page_visibility = staff` anyone may vote `1` (or `0` to take it back) on any item |
 | `POST feedback/:id/decision` | **owners** | `{ action: 'implement' \| 'deny' \| 'later' \| 'reject' \| 'reopen', reason?, remind_on?, category?, duplicate_of?, note?, answers?: [{ id, answer }], confirmed?, mode?: 'team', validity_ack? }` → the item (as `GET feedback/:id`). 403 for admins and staff; 503 for Implement when Ops isn't connected |
 | `POST feedback/:id/check` | admins, owners | "Still valid?" now → the item |
-| `POST ops/autofix`, `POST ops/notify` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
+| `POST ops/autofix`, `POST ops/notify`, `GET ops/health` | Yondr Ops (token) | See *Yondr Ops* → *From Ops* |
 | `GET/PUT ops/roles` | owners (their own session, from Ops) | See *Admin* → *Roles from Yondr Ops* |
 | `GET attachments/:id` | author or admin | Screenshot image |
 | `POST client-errors` | anyone (60/hour) | `{ project, page_path, errors: [{ message, source, count, page_path? }] }` (≤ 20) → 202 `{ accepted, forwarded }` |
@@ -758,8 +767,9 @@ the background), Ops reports and author emails. An unexpected error is a JSON me
   without these checks. The admin page has a strict CSP and can't be framed. Public files: `/widget.js` (5 min cache),
   `/brand/*` (30 days, `Access-Control-Allow-Origin: *` for the fonts).
 - Trust boundary: any `*.overyondrdev.com` host can call the API as the signed-in person. Only add hosts we control.
-- **Ops routes** (`POST /api/ops/autofix`, `/api/ops/notify`): the shared `OPS_INGEST_TOKEN` (constant-time compare,
-  32+ characters; no token configured = closed) plus the CSRF rule; they change only what *From Ops* says.
+- **Ops routes** (`POST /api/ops/autofix`, `/api/ops/notify`, `GET /api/ops/health`): the shared `OPS_INGEST_TOKEN`
+  (constant-time compare, 32+ characters; no token configured = closed) plus the CSRF rule on the POSTs; they change
+  only what *From Ops* says. The health route reads one row and returns `{ ok, db_ms }` only.
 - **Staging** (`STAGING = "1"` only): CORS for `https://staging-*.overyondrdev.com` only, the test sign-in, and
   `/__staging/`; see *Staging*. Production never has these.
 - **Portals' roles** (pinned comments): the service bindings in `PORTALS` (`src/portals.js`) carry only the caller's
