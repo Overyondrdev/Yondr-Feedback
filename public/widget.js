@@ -459,8 +459,12 @@
   };
 
   // Brand fonts must be declared in the document (not the shadow root) to load everywhere.
+  // Type: the brand fonts Exposure (headings) and Milling (text) come first, by the family names of
+  // overyondr-website-v1 scripts/shared/yondr-type.css. They are licensed and served only same-origin behind each tool's
+  // sign-in, so the widget never loads them itself: an embedding page that loads /yondr-type.css declares them in the
+  // document, which reaches this Shadow DOM too. Elsewhere the open-licence Fraunces + Inter Tight below are used.
   var fontCss = document.createElement('style');
-  // Yondr Brand Guidelines v1.0: Fraunces (headlines) + Inter Tight (everything else), self-hosted.
+  // Fallback type (Yondr Brand Guidelines v1.0, open licence): Fraunces (headlines) + Inter Tight, from this origin.
   fontCss.textContent = [['YFB Fraunces', 'fraunces-latin', [400, 500]], ['YFB Inter Tight', 'inter-tight-latin', [400, 600, 700]]]
     .map(function (f) {
       return f[2].map(function (w) {
@@ -474,7 +478,7 @@
 *{box-sizing:border-box}\
 .root{--g:#1c300b;--deep:#2a4216;--l:#daff6b;--ow:#f4f9d1;--ob:#1e1e1e;--paper:#fafbf7;--mist:#e7ecdf;--stone:#d3d6c8;--sage:#9dae7e;--moss:#4f6b35;\
  --line:var(--stone);--muted:var(--moss);--r:16px;\
- --sans:"YFB Inter Tight","Inter Tight",Arial,sans-serif;--serif:"YFB Fraunces",Fraunces,Georgia,serif;\
+ --sans:"Yondr Milling","YFB Inter Tight","Inter Tight",Arial,sans-serif;--serif:"Yondr Exposure","YFB Fraunces",Fraunces,Georgia,serif;\
  font:400 14px/1.5 var(--sans);color:var(--ob);-webkit-font-smoothing:antialiased}\
 button{font:inherit;color:inherit;cursor:pointer}\
 :focus-visible{outline:3px solid var(--g);outline-offset:2px}\
@@ -512,7 +516,7 @@ button{font:inherit;color:inherit;cursor:pointer}\
 .body{flex:1;overflow:auto;padding:18px;overscroll-behavior:contain}\
 .foot{padding:12px 18px 16px;border-top:1px solid var(--line);background:var(--paper)}\
 .foot:empty{display:none}\
-h3{font:500 22px/1.15 var(--serif);color:var(--g);margin:0 0 4px}\
+h3{font:400 22px/1.15 var(--serif);color:var(--g);margin:0 0 4px}\
 .sub{margin:0 0 16px;color:var(--muted);font-size:13px}\
 .label{display:block;font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--moss);margin:16px 0 8px}\
 .chips{display:flex;flex-wrap:wrap;gap:6px}\
@@ -604,7 +608,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .annot{position:fixed;inset:0;z-index:2147483003;background:rgba(28,48,11,.96);display:flex;flex-direction:column;animation:fade .2s}\
 @keyframes fade{from{opacity:0}}\
 .annot-bar{display:flex;align-items:center;gap:6px;padding:12px 16px;color:var(--ow);flex-wrap:wrap}\
-.annot-bar .title{font:500 20px/1 var(--serif);color:var(--ow);margin-right:auto}\
+.annot-bar .title{font:400 20px/1 var(--serif);color:var(--ow);margin-right:auto}\
 .annot-bar .tb{display:grid;place-items:center;width:38px;height:38px;border-radius:11px;border:0;background:rgba(244,249,209,.08);color:var(--ow)}\
 .annot-bar .tb:hover{background:rgba(244,249,209,.16)}\
 .annot-bar .tb[aria-pressed=true]{background:var(--deep);color:var(--l);box-shadow:inset 0 0 0 1.5px var(--l)}\
@@ -654,11 +658,11 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .tcard.wide{width:min(460px,calc(100vw - 24px))}\
 .tcard .wmk{width:80px;display:block;margin-bottom:18px}\
 .tcard .eyebrow{font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--moss);margin:0 0 8px}\
-.tcard h2{font:500 24px/1.15 var(--serif);color:var(--g);margin:0 0 8px;letter-spacing:-.01em;text-wrap:balance}\
+.tcard h2{font:400 24px/1.15 var(--serif);color:var(--g);margin:0 0 8px;text-wrap:balance}\
 .tcard p{margin:0;font-size:14.5px;line-height:1.5}\
 .tcard ol{list-style:none;margin:14px 0 0;padding:0}\
 .tcard li{display:grid;grid-template-columns:30px 1fr;gap:4px 10px;padding:12px 0;border-top:2px solid var(--mist)}\
-.tcard li b{grid-row:span 2;font:500 26px/1 var(--serif);color:var(--g)}\
+.tcard li b{grid-row:span 2;font:400 26px/1 var(--serif);color:var(--g)}\
 .tcard li strong{font-weight:700;color:var(--g)}\
 .tcard li span{font-size:14px;color:var(--ob)}\
 .tnav{display:flex;align-items:center;gap:8px;margin-top:20px}\
@@ -2021,7 +2025,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   var ANN_STYLES = '\
 :host{all:initial}*{box-sizing:border-box}\
 .r{--g:#1c300b;--deep:#2a4216;--l:#daff6b;--ow:#f4f9d1;--ob:#1e1e1e;--paper:#fafbf7;--mist:#e7ecdf;--stone:#d3d6c8;--moss:#4f6b35;\
- --sans:"YFB Inter Tight","Inter Tight",Arial,sans-serif;--serif:"YFB Fraunces",Fraunces,Georgia,serif;font:400 14px/1.5 var(--sans);color:var(--ob)}\
+ --sans:"Yondr Milling","YFB Inter Tight","Inter Tight",Arial,sans-serif;--serif:"Yondr Exposure","YFB Fraunces",Fraunces,Georgia,serif;font:400 14px/1.5 var(--sans);color:var(--ob)}\
 button,textarea,select{font:inherit;color:inherit}button{cursor:pointer}\
 :focus-visible{outline:3px solid var(--g);outline-offset:2px}\
 .layer{position:absolute;pointer-events:none}\
@@ -2047,7 +2051,7 @@ button,textarea,select{font:inherit;color:inherit}button{cursor:pointer}\
  border:1px solid var(--stone);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.28);padding:14px 16px 16px;animation:rise .2s cubic-bezier(.2,.7,.2,1)}\
 .pop.sheet{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;max-width:none;max-height:72vh;border-radius:20px 20px 0 0;padding-bottom:20px}\
 .pop .hd{display:flex;align-items:center;gap:8px;margin-bottom:8px}\
-.pop h3{flex:1;margin:0;font:500 18px/1.25 var(--serif);color:var(--g)}\
+.pop h3{flex:1;margin:0;font:400 18px/1.25 var(--serif);color:var(--g)}\
 .x{display:grid;place-items:center;width:36px;height:36px;border-radius:999px;border:1.5px solid var(--stone);background:#fff;color:var(--g)}\
 .num{display:inline-grid;place-items:center;min-width:24px;height:24px;padding:0 6px;border-radius:999px;background:var(--g);color:var(--l);font-weight:700;font-size:12px}\
 .num.gen{background:var(--mist);color:var(--g)}\
@@ -2080,7 +2084,7 @@ select{min-height:36px;border:1.5px solid var(--stone);border-radius:10px;backgr
 .seg button[aria-pressed=true]{background:#fff;color:var(--g);box-shadow:0 1px 3px rgba(28,48,11,.18)}\
 .err{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:#fbe4df;color:#a3311f;font-size:13px}\
 .list{border:1px solid var(--mist);border-radius:16px;background:#fff;padding:16px}\
-.list h2{margin:0;font:500 22px/1.2 var(--serif);color:var(--g)}\
+.list h2{margin:0;font:400 22px/1.2 var(--serif);color:var(--g)}\
 .list .top{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}\
 .list .top .sp{flex:1}\
 .list .note{margin:4px 0 0;font-size:13px;color:var(--moss)}\

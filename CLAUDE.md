@@ -27,9 +27,10 @@ CORS, hosts or deploys.
 | `src/staging.js`, `src/test-people.js` | The staging twin (test sign-in, reset, Outbox, test page, Ops simulator); fictional people |
 | `e2e/` | Playwright end-to-end tests against staging (`npm run e2e:staging`) |
 | `src/yondr-session.js` | **Unchanged copy** of `overyondr-website-v1/auth/src/session.js` (CI compares) |
+| `src/yondr-fonts.js`, `public/yondr-type.css` | **Unchanged copies** of `overyondr-website-v1/scripts/shared/fonts.js` and `yondr-type.css` (CI compares): the brand fonts at `/fonts/*` from R2 (`YONDR_FONTS`, read only) for the admin, signed in only; never in the repository, never served to the widget's pages (README "Brand type") |
 | `public/widget.js` | The embeddable widget (Shadow DOM, no dependencies); config parsing between `yfb-config` markers, error capture between `yfb-errors` markers |
 | `public/admin.{html,js,css}` | Admin dashboard |
-| `public/brand/` | Yondr wordmarks and the brand fonts Fraunces + Inter Tight (OFL) used by widget and admin |
+| `public/brand/` | Yondr wordmarks and the open-licence fonts Fraunces + Inter Tight (OFL): the widget's fallback type |
 | `scripts/build-static.mjs` | Bundles `public/` into `src/static.generated.js` (git-ignored) |
 | `scripts/check.mjs` | Repo rules: syntax, Wrangler safety, no personal emails, no Squarespace hosts, no secrets (`scripts/secret-scan.mjs`) |
 | `test/` | `node --test`; `test/helpers.js` stands in for D1 with `node:sqlite` |

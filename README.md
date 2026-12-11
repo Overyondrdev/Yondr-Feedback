@@ -766,6 +766,16 @@ the background), Ops reports and author emails. An unexpected error is a JSON me
 - Static files are bundled into the Worker (`public/` → `src/static.generated.js` at build), so nothing is served
   without these checks. The admin page has a strict CSP and can't be framed. Public files: `/widget.js` (5 min cache),
   `/brand/*` (30 days, `Access-Control-Allow-Origin: *` for the fonts).
+- **Brand type** (Exposure and Milling from 205TF; overyondr-website-v1 handbook 13 "Brand type"): the font files are
+  licensed, so they are never in this repository (`npm run check` fails on any 205TF font file). The Worker serves them
+  at `/fonts/*` from the private R2 bucket `yondr-v1-licensed-fonts` (binding `YONDR_FONTS`, read only, production and
+  staging), **after the sign-in**, same-origin only (no CORS, `Cross-Origin-Resource-Policy: same-origin`, `private`
+  caching), for the admin dashboard, which loads `/yondr-type.css` first. `src/yondr-fonts.js` and
+  `public/yondr-type.css` are unchanged copies of overyondr-website-v1 `scripts/shared/fonts.js` and `yondr-type.css`
+  (CI compares). **The widget never loads them**: its CSS names the brand families first (`"Yondr Milling"`,
+  `"Yondr Exposure"`), then its open-licence Fraunces and Inter Tight from `/brand/fonts/`. A page that embeds the widget
+  and loads `/yondr-type.css` itself (from its own origin, behind its own sign-in) gives the widget the brand fonts,
+  because `@font-face` is declared for the whole document, Shadow DOM included; every other page shows the fallbacks.
 - Trust boundary: any `*.overyondrdev.com` host can call the API as the signed-in person. Only add hosts we control.
 - **Ops routes** (`POST /api/ops/autofix`, `/api/ops/notify`, `GET /api/ops/health`): the shared `OPS_INGEST_TOKEN`
   (constant-time compare, 32+ characters; no token configured = closed) plus the CSRF rule on the POSTs; they change

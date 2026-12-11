@@ -2,6 +2,8 @@
 //   /widget.js        the embeddable widget (public; any *.overyondrdev.com site adds it with one script tag)
 //   /brand/*          logos and brand fonts the widget and admin use (public, CORS *)
 //   /admin            the admin dashboard (sign-in required; non-admins see "Admins only")
+//   /fonts/*          the licensed brand fonts (Exposure, Milling) from R2 for the admin, signed in only, same-origin
+//                     only (./yondr-fonts.js); never offered to the widget's embedding pages
 //   /api/*            the feedback API (sign-in required; CORS + CSRF rules in ./http.js)
 //   POST /api/ops/*   Yondr Ops, server to server: X-Ops-Token instead of a sign-in, plus the CSRF rule (./opsync.js)
 //   GET /api/ops/health  Yondr Ops' deep check: X-Ops-Token only, { ok, db_ms } (./opsync.js)
@@ -16,6 +18,7 @@ import { loginUrl } from './yondr-session.js';
 import { applyOpsEvent, hasOpsToken, opsFlush, opsHealth, OPS_ROUTES } from './opsync.js';
 import { ensureSchema } from './schema.js';
 import { isStaging, stagingRoute, withRibbon } from './staging.js';
+import { serveFont } from './yondr-fonts.js';
 
 const PUBLIC_FILE = /^\/(widget\.js|robots\.txt|brand\/[\w./-]+)$/;
 const COMMON = {
@@ -33,7 +36,7 @@ export function cacheControl(path) {
   if (path === '/widget.js') return 'public, max-age=300';                    // embedders pick up changes within 5 min
   if (path.startsWith('/brand/')) return 'public, max-age=2592000';          // logos and fonts: 30 days
   if (path === '/admin.html') return 'private, no-cache';                     // always revalidate; refs carry ?v=hash
-  if (path === '/admin.js' || path === '/admin.css') return 'private, max-age=31536000, immutable';
+  if (path === '/admin.js' || path === '/admin.css' || path === '/yondr-type.css') return 'private, max-age=31536000, immutable';
   return 'public, max-age=86400';
 }
 
@@ -154,6 +157,8 @@ async function handle(request, env, ctx) {
     // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
     return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
   }
-  if (path === '/admin.js' || path === '/admin.css') return serveFile(request, path);
+  if (path === '/admin.js' || path === '/admin.css' || path === '/yondr-type.css') return serveFile(request, path);
+  // The brand fonts: only here, after the sign-in, same-origin (no CORS); never public (handbook 13 "Brand type").
+  if (path.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!user })) || notFound();
   return notFound();
 }
