@@ -18,6 +18,11 @@
     { "binding": "SHOTS", "id": "de8a09b9bbdf43a59e761a7f57c6a85b" },
     { "binding": "DIRECTORY", "id": "5339d6576e0f40ca83134966a8d50536" }
   ],
+  // The licensed brand fonts (Exposure, Milling; 205TF), shared by every signed-in tool and read only here
+  // (src/yondr-fonts.js serves /fonts/* to the admin after the sign-in). Never in the repository (public); handbook 13.
+  "r2_buckets": [
+    { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" }
+  ],
   // Workers AI for the admin's "Themes & summary".
   "ai": { "binding": "AI" },
   // Pinned comments: who sees everyone's comments on a portal's assets is asked of that portal, as the person
@@ -62,6 +67,10 @@
       // yondr-feedback-screenshots-staging. No DIRECTORY on staging: names come from the fictional test people.
       "kv_namespaces": [
         { "binding": "SHOTS", "id": "e551231abf554517b9ed150f90494b1d" }
+      ],
+      // The same read-only brand fonts as production (no data in it).
+      "r2_buckets": [
+        { "binding": "YONDR_FONTS", "bucket_name": "yondr-v1-licensed-fonts" }
       ],
       "ai": { "binding": "AI" },
       // The portals' STAGING twins only (scripts/staging-rules.mjs): staging never asks a live portal.
