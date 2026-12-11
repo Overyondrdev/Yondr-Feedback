@@ -125,7 +125,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           # No dependency cache here: nothing from this job may be reused by other workflows.
@@ -135,7 +135,7 @@ jobs:
       - name: Claude Code fixes the bug or builds the owner's request (edits only)
         id: claude
         # Pinned to the commit SHA of release v1.0.290 (Dependabot keeps it current).
-        uses: anthropics/claude-code-action@4411a9e9b0283becf4b924f7bce360fd7756c78c # v1.0.290
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
         with:
           # Claude API key from Claude Console (org secret; owner sets a monthly spend limit there).
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
