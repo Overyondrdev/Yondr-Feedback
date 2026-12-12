@@ -28,15 +28,18 @@ const COMMON = {
 };
 // auth.overyondrdev.com: the shared Yondr people picker (people-picker.js and its /api/people directory lookup).
 const PEOPLE = 'https://auth.overyondrdev.com';
-const ADMIN_CSP = `default-src 'none'; script-src 'self' ${PEOPLE}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; ` +
+const ADMIN_CSP = `default-src 'none'; script-src 'self' ${PEOPLE}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; ` +
   `font-src 'self'; connect-src 'self' ${PEOPLE}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
+
+// The admin's own files, served after the sign-in: its app, the brand type and the UI kit (handbook 13 "UI kit").
+const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js'];
 
 /** Cache policy per bundled file. */
 export function cacheControl(path) {
   if (path === '/widget.js') return 'public, max-age=300';                    // embedders pick up changes within 5 min
   if (path.startsWith('/brand/')) return 'public, max-age=2592000';          // logos and fonts: 30 days
   if (path === '/admin.html') return 'private, no-cache';                     // always revalidate; refs carry ?v=hash
-  if (path === '/admin.js' || path === '/admin.css' || path === '/yondr-type.css') return 'private, max-age=31536000, immutable';
+  if (ADMIN_FILES.includes(path)) return 'private, max-age=31536000, immutable';
   return 'public, max-age=86400';
 }
 
@@ -157,7 +160,7 @@ async function handle(request, env, ctx) {
     // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
     return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
   }
-  if (path === '/admin.js' || path === '/admin.css' || path === '/yondr-type.css') return serveFile(request, path);
+  if (ADMIN_FILES.includes(path)) return serveFile(request, path);
   // The brand fonts: only here, after the sign-in, same-origin (no CORS); never public (handbook 13 "Brand type").
   if (path.startsWith('/fonts/')) return (await serveFont(request, env, { signedIn: !!user })) || notFound();
   return notFound();

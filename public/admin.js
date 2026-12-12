@@ -180,7 +180,14 @@
     return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
   }
   function name(email) { return (email || '').split('@')[0].replace(/[._-]+/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
-  function avatar(email) { var n = name(email).split(' '); return h('span', { class: 'avatar', title: email, text: (n[0] || '?')[0] + (n[1] ? n[1][0] : '') }); }
+  // Google photo, else first and last initials (UI kit yondr-avatar.js); the directory name wins over the address.
+  function avatar(email, size) {
+    var e = String(email || '').toLowerCase();
+    if (!window.YondrAvatar) return h('span', { class: 'y-av y-av--' + (size || 'sm'), title: e, 'aria-hidden': 'true' });
+    var el = window.YondrAvatar.el(e, { name: (DIR[e] && DIR[e].name) || name(e), size: size || 'md' });
+    el.title = e;
+    return el;
+  }
   // Person fields use the shared Yondr people picker (auth.overyondrdev.com/people-picker.js, loaded by admin.html;
   // overyondr-website-v1 docs/PLATFORM.md §8): type a letter or two, pick from at most 6 people. Without it (signed
   // out of the directory, offline) the field still works as a plain email input.
@@ -225,8 +232,7 @@
       root.querySelectorAll('[data-email]').forEach(function (row) {
         var email = row.getAttribute('data-email'), p = DIR[email];
         if (!p) return;
-        var parts = p.name.split(/\s+/).filter(Boolean);
-        var av = row.querySelector('.avatar'); if (av) av.textContent = ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+        var av = row.querySelector('[data-y-av]'); if (av) { av.setAttribute('data-y-name', p.name); window.YondrAvatar.paint(row); }
         var pn = row.querySelector('.pn'); if (pn) pn.textContent = p.name;
         var ps = row.querySelector('.ps'); if (ps) ps.textContent = p.title ? p.title + ' · ' + email : email;
       });
@@ -338,35 +344,57 @@
     ])]));
   }
 
-  var mainEl, navEl;
+  // The sidebar (UI kit, handbook 13 "UI kit"): drawn once, then each view only redraws <main>. Same sections as
+  // before; the Inbox count is the open items. The logo goes to the Dev Portal (all portals), the label to Overview.
+  var mainEl, shell = null, navItems = null;
+  var VIEWS = [['overview', 'Overview', 'home'], ['inbox', 'Inbox', 'inbox'], ['board', 'Board', 'board'], ['themes', 'Themes & summary', 'sparkle'],
+    ['errors', 'Errors', 'pulse'], ['people', 'People & access', 'users']];
+  function openCountNow() {
+    return S.stats ? Object.keys(S.stats.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + S.stats.byStatus[k]; }, 0) : 0;
+  }
   function render() {
-    app.innerHTML = '';
-    var openCount = S.stats ? Object.keys(S.stats.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + S.stats.byStatus[k]; }, 0) : 0;
-    navEl = h('nav', { class: 'nav', 'aria-label': 'Dashboard' });
-    [['overview', 'Overview'], ['inbox', 'Inbox', openCount], ['board', 'Board'], ['themes', 'Themes & summary'], ['errors', 'Errors'], ['people', 'People & access']].forEach(function (n) {
-      navEl.appendChild(h('button', { type: 'button', 'aria-current': S.view === n[0] ? 'page' : null, onclick: function () { go(n[0]); } }, [
-        h('span', { html: ICONS[n[0]] }), n[1], n[2] ? h('span', { class: 'n', text: n[2] }) : null,
-      ]));
-    });
-    navEl.id = 'nav';
-    // Yondr UI (handbook 13): the logo goes to the Dev Portal home (all portals), the label to this tool's home; on phones
-    // the sidebar is a sticky header and the sections sit behind a Menu button (same as Yondr Ops).
-    var menu = h('button', { type: 'button', class: 'btn menu', 'aria-expanded': 'false', 'aria-controls': 'nav', onclick: function () {
-      var open = !side.classList.contains('open'); side.classList.toggle('open', open); menu.setAttribute('aria-expanded', String(open));
-    } }, ['Menu']);
-    var side = h('aside', { class: 'side' }, [
-      h('div', { class: 'top' }, [h('div', { class: 'brand' }, [
-        h('a', { class: 'logo', href: 'https://overyondrdev.com/', 'aria-label': 'Yondr Dev Portal \u2014 all portals' }, [h('img', { src: '/brand/yondr-lichen.svg', alt: '' })]),
-        h('a', { class: 'home', href: '#overview', 'aria-label': 'Feedback overview', onclick: function (e) { e.preventDefault(); go('overview'); } }, ['Feedback'])]), menu]),
-      navEl,
-      h('div', { class: 'spacer' }),
-      h('div', { class: 'me' }, [h('span', { class: 'who-label', text: 'Signed in as' }), h('b', { text: S.me.email, title: S.me.email }), h('div', { style: 'margin-top:8px;display:flex;gap:12px' }, [
-        h('a', { href: 'https://overyondrdev.com/', html: 'Preview ' + ICONS.ext }), h('a', { href: 'https://auth.overyondrdev.com/logout?return=' + encodeURIComponent(location.origin + '/admin'), text: 'Sign out' }),
-      ])]),
-    ]);
-    mainEl = h('main', { class: 'main', id: 'main' });
-    app.appendChild(h('div', { class: 'app' }, [side, mainEl]));
+    if (!shell) {
+      app.innerHTML = '';
+      var aside = h('aside', { class: 'y-sb', id: 'y-sidebar', 'aria-label': 'Main' });
+      mainEl = h('main', { class: 'main', id: 'main' });
+      app.appendChild(h('div', { class: 'y-shell' }, [aside, h('div', { class: 'y-main' }, [mainEl])]));
+      var n = openCountNow();
+      navItems = VIEWS.map(function (v) {
+        return { id: v[0], label: v[1], icon: v[2], href: '#' + v[0], count: v[0] === 'inbox' ? n : null, countLabel: n + ' open' };
+      });
+      shell = window.YondrShell.mount({
+        tool: 'Feedback', home: '#overview', user: S.me.email,
+        logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
+        search: { label: 'Search feedback', kbd: '/', onClick: function () { setTimeout(focusSearch, 0); } },
+        groups: [{ items: navItems }],
+        foot: [{ id: 'portals', label: 'All portals', icon: 'grid', href: 'https://overyondrdev.com/' },
+          { id: 'signout', label: 'Sign out', icon: 'signout', href: 'https://auth.overyondrdev.com/logout?return=' + encodeURIComponent(location.origin + '/admin') }],
+        me: { email: S.me.email, name: S.me.name || name(S.me.email), role: 'Feedback admin' },
+        active: S.view,
+        onSelect: function (it, e) {
+          if (!it || !VIEWS.some(function (v) { return v[0] === it.id; })) return;
+          e.preventDefault(); go(it.id);
+        },
+      });
+      var tool = document.querySelector('.y-sb .y-sb-tool');
+      if (tool) tool.addEventListener('click', function (e) { e.preventDefault(); shell.closeDrawer(); go('overview'); });
+      window.YondrAvatar.load().catch(function () {});
+      // "/" jumps to the search, as the sidebar says (not while typing).
+      document.addEventListener('keydown', function (e) {
+        if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) && !e.target.isContentEditable) { e.preventDefault(); focusSearch(); }
+      });
+    } else {
+      shell.setActive(S.view);
+    }
+    var c = openCountNow();
+    navItems[1].countLabel = c + ' open';
+    shell.setCount('inbox', c);
     renderMain();
+  }
+  function focusSearch() {
+    if (S.view !== 'inbox') go('inbox');
+    var s1 = mainEl && mainEl.querySelector('.search');
+    if (s1) s1.focus();
   }
   function go(view) { S.view = view; history.replaceState(null, '', '#' + view); render(); window.scrollTo(0, 0); }
   function head(title, sub, actions) {
