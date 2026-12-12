@@ -406,8 +406,14 @@ https://feedback.overyondrdev.com/admin (`/` redirects there). Overview (KPIs, A
 and assets with most feedback, activity), Inbox (filters: search, status, type, **project**, **topic** (projects with topics), **asset**, priority,
 owner, sort; each item shows **Page: title (path, project) · Section: heading** and **Open at this spot**), Board (drag between statuses), Themes & summary (Workers AI), Errors (browser errors from embedding
 pages, by project and page), People & access, CSV export.
-Left navigation (collapses behind **Menu** in a sticky header on phones, like Yondr Ops). The admin and the widget
-follow the platform's shared look, [Yondr UI](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/handbook/13-design-system.md).
+The admin uses the platform's **UI kit** (owner's decision, 12 Dec 2026; [handbook 13 "UI kit"](https://github.com/Overyondrdev/overyondr-website-v1/blob/main/docs/handbook/13-design-system.md#ui-kit-the-warm-a-look-the-sidebar-and-avatars)):
+the warm "A" look and the light collapsible sidebar (`YondrShell.mount` in `render()`, `public/admin.js`): the six
+sections with the open count on Inbox, **Search feedback** (`/`) to the Inbox search, All portals, Sign out and you.
+`[` folds it to a 64 px icon rail (remembered per person); on phones it is a drawer behind the menu button. Every
+person shown (authors, owners, voters, commenters, activity, People & access) gets their Google photo, else first and
+last initials (`YondrAvatar`; staging shows initials). `public/yondr-ui.css`, `yondr-shell.js` and `yondr-avatar.js`
+are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them byte for byte). Light only for now
+(`<html data-theme="light">`). **The widget is not part of it**: it keeps its own look in its Shadow DOM.
 
 A pinned comment shows **Spot: Page 1, top-left (18%, 22%)** in the Inbox row with **Open on the asset**, and its details
 show a small drawing of the page (to scale) with the pin or area, the version it was left on and **Open on the asset, pin
@@ -424,7 +430,8 @@ overyondr-website-v1 `docs/PLATFORM.md` §8): type a letter or two of a name and
 an item's **Owner** (assignee: any Yondr person, cleared to unassign), the Inbox **owner filter** and **Add admin**
 in People & access. People & access shows each admin's and contributor's directory name and title
 (`auth.overyondrdev.com/api/people/lookup`), falling back to the email when the directory doesn't know them. The
-admin page's CSP allows `https://auth.overyondrdev.com` in `script-src` and `connect-src` for this; nothing else.
+admin page's CSP allows `https://auth.overyondrdev.com` in `script-src` and `connect-src` for this, and
+`https://lh3.googleusercontent.com` in `img-src` for the Google photos (UI kit avatars); nothing else.
 The widget doesn't load the picker.
 
 Roles live in the D1 `admins` table: `owner` or `admin`. Admins see and manage all feedback and add admins; only an
