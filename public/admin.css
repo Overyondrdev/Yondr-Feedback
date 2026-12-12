@@ -375,3 +375,8 @@ h2, h3, .card h2 { font-weight: 400; color: var(--y-head); }
 .s-done, .s-already_fixed { background: var(--y-ok-bg); color: var(--y-ok); } .s-wont_do, .s-rejected { background: var(--y-tint-stone); color: var(--y-on-stone); }
 .s-later { background: var(--y-tint-stone); color: var(--y-on-stone); }
 .p-low { background: var(--y-stone); } .p-normal { background: var(--y-sage); } .p-high { background: var(--y-warn); } .p-critical { background: var(--y-bad); box-shadow: 0 0 0 3px var(--y-bad-bg); }
+
+/* Workaround for a known UI kit bug (until the canonical fix lands in overyondr-website-v1 scripts/shared): in the
+   phone drawer with a saved rail choice, the kit leaves the list unscrollable and squashes its group labels. */
+.y-sb-nav > * { flex: none; }
+@media (max-width: 720px) { :root.y-rail .y-sb-nav { overflow-y: auto; overflow-x: hidden; } }
