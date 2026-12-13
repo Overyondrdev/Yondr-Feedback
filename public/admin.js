@@ -363,7 +363,7 @@
         return { id: v[0], label: v[1], icon: v[2], href: '#' + v[0], count: v[0] === 'inbox' ? n : null, countLabel: n + ' open' };
       });
       shell = window.YondrShell.mount({
-        tool: 'Feedback', home: '#overview', user: S.me.email,
+        tool: 'Feedback', toolIcon: 'feedback', home: '#overview', user: S.me.email,
         logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
         search: { label: 'Search feedback', kbd: '/', onClick: function () { setTimeout(focusSearch, 0); } },
         groups: [{ items: navItems }],
