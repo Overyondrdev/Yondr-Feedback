@@ -60,7 +60,7 @@ test('owner, first visit: the full tour once, with the decisions step; back wher
   await expect(title(page)).toHaveText('See the flow');
   await page.keyboard.press('ArrowRight');
   await expect(title(page)).toHaveText('Find any item');
-  await page.getByRole('button', { name: 'Done' }).click();
+  await card(page).getByRole('button', { name: 'Done', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await expect(page).toHaveURL(/#overview/);
   // Saved in the background (the tour never waits for the network).
@@ -76,7 +76,7 @@ test('admin: Skip counts as seen; "Tour" replays it with "Open an item", not the
   const page = await pageAs(browser, P.admin, { tour: true });
   await page.goto('/admin');
   await expect(card(page)).toBeVisible();
-  await page.getByRole('button', { name: 'Skip' }).click();
+  await card(page).getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await page.reload();
@@ -97,7 +97,7 @@ test('a new step after a version bump: a mini tour of that step, once', async ({
   await page.goto('/admin');
   await expect(page.getByRole('dialog', { name: 'Something new' })).toBeVisible();
   await expect(page.locator('.yt-count')).toHaveText('New · 1 of 1');
-  await page.getByRole('button', { name: 'Got it' }).click();
+  await card(page).getByRole('button', { name: 'Got it', exact: true }).click();
   await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBe(2);
   await page.reload();
   await page.waitForTimeout(1500);
@@ -113,7 +113,7 @@ test('phone: a bottom card, no sideways scroll', async ({ browser }) => {
   expect(box.y + box.height).toBeGreaterThan(812 - 60);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await shot(page, 'feedback-phone-375');
-  await page.getByRole('button', { name: 'Skip' }).click();
+  await card(page).getByRole('button', { name: 'Skip', exact: true }).click();
   await expect(card(page)).toHaveCount(0);
   await page.context().close();
 });
