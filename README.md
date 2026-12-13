@@ -757,6 +757,22 @@ are retried briefly on the server, and the widget and admin retry a `GET` twice 
 log, a screenshot that can't be stored (the feedback is saved without it), screenshot clean-up after a withdrawal (in
 the background), Ops reports and author emails. An unexpected error is a JSON message or a page with *Try again*.
 
+## The Yondr home (hub API)
+
+The Yondr home on overyondrdev.com shows what needs each person across the portals (overyondr-website-v1 handbook 02
+"Hub API", PLATFORM.md "Hub API"). The feedback tool answers two read-only calls for it (`src/hub.js`):
+
+- `GET /api/hub/summary`: `{ portal, role, unread, counts, needs_you }`. `needs_you` (at most 10): asset review rounds
+  where the person is a named reviewer and hasn't decided (linked to the asset page), open items assigned to them,
+  threads that @mention them (last 14 days, still open) and, for owners, up to 3 critical or high items waiting for an
+  owner decision (`counts.decisions` has them all).
+- `GET /api/hub/search?q=`: up to 8 items by title or message; admins and owners search everything, everyone else only
+  items they wrote or are assigned.
+
+Both are served **only** by the named entrypoint `Hub` (exported from `src/index.js`), which the Dev Portal Worker
+reaches over a service binding with `entrypoint: "Hub"`, forwarding the person's own `yondr_session` and nothing else.
+The public host answers 404 on `/api/hub/*` (no CORS either). Nothing is written.
+
 ## Security
 
 - **Sign-in**: every request except `/widget.js`, `/brand/*`, `/robots.txt` and CORS preflights needs a valid

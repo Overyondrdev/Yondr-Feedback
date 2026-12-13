@@ -19,6 +19,10 @@ import { applyOpsEvent, hasOpsToken, opsFlush, opsHealth, OPS_ROUTES } from './o
 import { ensureSchema } from './schema.js';
 import { isStaging, stagingRoute, withRibbon } from './staging.js';
 import { serveFont } from './yondr-fonts.js';
+import { HUB_PREFIX } from './hub.js';
+// The Yondr home's hub API (src/hub.js) lives on the binding-only entrypoint `Hub`: only a Worker with a service binding
+// { entrypoint: "Hub" } reaches it; on the public host /api/hub/* is a plain 404.
+export { Hub } from './hub.js';
 
 const PUBLIC_FILE = /^\/(widget\.js|robots\.txt|brand\/[\w./-]+)$/;
 const COMMON = {
@@ -115,6 +119,7 @@ async function handle(request, env, ctx) {
   const path = url.pathname;
   const isApi = path.startsWith('/api/');
 
+  if (path.startsWith(HUB_PREFIX)) return notFound();
   if (isApi && request.method === 'OPTIONS') return preflight(request, env);
   if ((request.method === 'GET' || request.method === 'HEAD') && PUBLIC_FILE.test(path)) return serveFile(request, path);
 
