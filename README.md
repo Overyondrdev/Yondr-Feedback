@@ -411,8 +411,9 @@ the warm "A" look and the light collapsible sidebar (`YondrShell.mount` in `rend
 sections with the open count on Inbox, **Search feedback** (`/`) to the Inbox search, All portals, Sign out and you.
 `[` folds it to a 64 px icon rail (remembered per person); on phones it is a drawer behind the menu button. Every
 person shown (authors, owners, voters, commenters, activity, People & access) gets their Google photo, else first and
-last initials (`YondrAvatar`; staging shows initials). `public/yondr-ui.css`, `yondr-shell.js` and `yondr-avatar.js`
-are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares them byte for byte). Light only for now
+last initials (`YondrAvatar`; staging shows initials). `public/yondr-ui.css`, `yondr-shell.js`, `yondr-avatar.js` and
+the portal icon map `yondr-icons.js`/`.css` are unchanged copies of overyondr-website-v1 `scripts/shared/` (CI compares
+them byte for byte). The admin's sidebar header shows the Feedback tile (`toolIcon`; handbook 13 "Portal icons"). Light only for now
 (`<html data-theme="light">`). **The widget is not part of it**: it keeps its own look in its Shadow DOM.
 
 A pinned comment shows **Spot: Page 1, top-left (18%, 22%)** in the Inbox row with **Open on the asset**, and its details
