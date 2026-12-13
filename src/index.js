@@ -35,8 +35,9 @@ const PEOPLE = 'https://auth.overyondrdev.com';
 const ADMIN_CSP = `default-src 'none'; script-src 'self' ${PEOPLE}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; ` +
   `font-src 'self'; connect-src 'self' ${PEOPLE}; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 
-// The admin's own files, served after the sign-in: its app, the brand type and the UI kit (handbook 13 "UI kit").
-const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js'];
+// The admin's own files, served after the sign-in: its app, the brand type and the UI kit with the portal icon map
+// (handbook 13 "UI kit", "Portal icons").
+const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js', '/yondr-icons.js', '/yondr-icons.css'];
 
 /** Cache policy per bundled file. */
 export function cacheControl(path) {
