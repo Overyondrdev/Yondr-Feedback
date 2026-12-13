@@ -51,6 +51,15 @@ jobs:
         run: npx playwright install --with-deps chromium
       - if: steps.key.outputs.ready == 'true'
         run: npm run e2e:staging -- --trace off
+        env:
+          TOUR_SHOTS: e2e-tour-shots # the tour's screenshots (fictional staging data only), kept 7 days
+      - if: always() && steps.key.outputs.ready == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tour-screenshots
+          path: e2e-tour-shots
+          if-no-files-found: ignore
+          retention-days: 7
       # Leave staging with the sample feedback for people trying changes by hand.
       - if: always() && steps.key.outputs.ready == 'true'
         run: npm run seed:staging

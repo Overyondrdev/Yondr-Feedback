@@ -305,6 +305,30 @@
   }
   function loadDetail(id) { return api('feedback/' + id).then(function (d) { S.detail = d; }); }
 
+  // ------------------------------------------------------------- the tour (yondr-tour.js, handbook 13 "Tours")
+  // Once on a person's first visit, tracked by login (/api/tour); "Tour" in the sidebar replays it. Step 2 opens the
+  // Inbox; the tour comes back to the page it started on. A new step: since: TOUR_VERSION + 1, then bump TOUR_VERSION
+  // (people who saw the tour get a mini tour of the new steps once); major: false keeps it out of the full tour (README).
+  var TOUR_VERSION = 1, tour = null, tourFrom = null;
+  function toInbox() { if (S.view !== 'inbox') go('inbox'); return true; }
+  var TOUR_STEPS = [
+    { id: 'inbox', target: '[data-y-id="inbox"]', title: 'Everything people sent', body: 'New feedback lands in the Inbox. Open an item to read it in full.', since: 1 },
+    { id: 'decide', target: '.row-decide', before: toInbox, roles: ['owner'], title: 'Decide in one click', body: 'Implement has it built, Later parks it with a reminder, Deny closes it.', since: 1 },
+    { id: 'open', target: '.itw', before: toInbox, roles: ['admin'], title: 'Open an item', body: 'Reply, assign an owner or move it along. Owners make the final call.', since: 1 },
+    { id: 'board', target: '[data-y-id="board"]', title: 'See the flow', body: 'The Board shows every item by stage. Drag a card to move it on.', since: 1 },
+    { id: 'search', target: '.y-sb-search', title: 'Find any item', body: 'Search by words, page or person. Press / anywhere.', since: 1 },
+  ];
+  function startTourOnce() {
+    if (tour || !window.YondrTour) return;
+    tour = window.YondrTour.create({
+      id: 'feedback', version: TOUR_VERSION, steps: TOUR_STEPS, user: S.me.email, roles: [S.me.role === 'owner' ? 'owner' : 'admin'],
+      api: '/api/tour', headers: { 'x-yondr-feedback': '1' },
+      onOpen: function () { tourFrom = S.view; },
+      onClose: function () { if (tourFrom && S.view !== tourFrom) go(tourFrom); tourFrom = null; },
+    });
+    if (!S.openId) tour.auto();
+  }
+
   // ------------------------------------------------------------- shell
   function boot() {
     api('me').then(function (me) {
@@ -316,6 +340,7 @@
         // The parked-feedback reminder from Yondr Ops links to #later.
         if (S.view === 'later') { S.view = 'inbox'; S.filters.status = 'later'; return loadItems().then(render); }
         render();
+        startTourOnce();
         setInterval(sync, 30000);
         // While an item is being built, its progress refreshes every 8 seconds (Queued → Building → Ready → Live).
         setInterval(function () { if (S.openId && S.detail && !S.busy && ['queued', 'building', 'awaiting_approval', 'publishing'].indexOf(S.detail.item.implement_state) >= 0) sync(); }, 8000);
@@ -367,7 +392,8 @@
         logo: { light: '/brand/yondr-dark-green.svg', dark: '/brand/yondr-off-white.svg' },
         search: { label: 'Search feedback', kbd: '/', onClick: function () { setTimeout(focusSearch, 0); } },
         groups: [{ items: navItems }],
-        foot: [{ id: 'portals', label: 'All portals', icon: 'grid', href: 'https://overyondrdev.com/' },
+        foot: [{ id: 'tour', label: 'Tour', icon: 'help', onClick: function () { shell.closeDrawer(); if (tour) tour.start(); } },
+          { id: 'portals', label: 'All portals', icon: 'grid', href: 'https://overyondrdev.com/' },
           { id: 'signout', label: 'Sign out', icon: 'signout', href: 'https://auth.overyondrdev.com/logout?return=' + encodeURIComponent(location.origin + '/admin') }],
         me: { email: S.me.email, name: S.me.name || name(S.me.email), role: 'Feedback admin' },
         active: S.view,

@@ -40,9 +40,10 @@ export async function signInAs(context, email) {
   expect(res.status(), `test sign-in as ${email}`).toBe(200);
 }
 
-/** A new page signed in as this person. */
-export async function pageAs(browser, email, options = {}) {
+/** A new page signed in as this person. `tour: true` lets the admin's first-visit tour show (off otherwise). */
+export async function pageAs(browser, email, { tour = false, ...options } = {}) {
   const context = await browser.newContext({ baseURL: BASE, viewport: { width: 1280, height: 900 }, ...proxy, ...options });
+  if (!tour) await context.addInitScript(() => { try { localStorage.setItem('yondr-tour.off', '1'); } catch { /* ignore */ } });
   await signInAs(context, email);
   return context.newPage();
 }

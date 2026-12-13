@@ -11,6 +11,7 @@ import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
 import { opsRoles } from './ops-roles.js';
+import { tourGet, tourSave } from './tour.js';
 import { checkItem, decide, OWNER_ONLY } from './decide.js';
 import { cleanAnchor, describeAnchor } from './anchors.js';
 import { portalAccess, PORTALS } from './portals.js';
@@ -851,6 +852,9 @@ async function route(request, env, url, user, ctx, role, seg) {
   const isAdmin = !!role;
   const adminOnly = (fn) => (isAdmin ? fn() : err(403, 'Admins only'));
   if (seg[0] === 'me' && seg.length === 1) return me(request, env, user, role);
+  // The admin dashboard's tour (src/tour.js): which version this person has seen. CSRF is checked in src/index.js.
+  if (seg[0] === 'tour' && seg.length === 1 && m === 'GET') return tourGet(env.DB, user.email, request.url).then((r) => json(r.body, r.status));
+  if (seg[0] === 'tour' && seg.length === 1 && m === 'POST') return request.json().catch(() => null).then((b) => tourSave(env.DB, user.email, b)).then((r) => json(r.body, r.status));
   if (seg[0] === 'settings' && seg.length === 1) return adminOnly(() => settingsRoute(request, env, user, role));
   if (seg[0] === 'feedback' && seg[1] === 'page' && seg.length === 2 && m === 'GET') return pageFeedback(url, env, user);
   if (seg[0] === 'annotations' && seg.length === 1 && m === 'GET') return annotations(url, env, user, isAdmin, request, role);

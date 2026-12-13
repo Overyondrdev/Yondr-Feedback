@@ -883,3 +883,24 @@ First deploy (owner approval needed: new Worker and host):
 - Data is shared with the old website Worker and the schema change is additive, so the website's own feedback
   routes keep working until they are removed. If the website has already switched to this tool, roll back the
   website's switch-over PR to bring its `/__feedback` routes and admin back.
+
+## Tour (admin dashboard)
+
+The admin dashboard's tutorial (owner, 13 Dec 2026; handbook 13 "Tours"): the UI kit's `public/yondr-tour.js` and
+`yondr-tour.css` (unchanged copies of overyondr-website-v1 `scripts/shared/`, CI compares). Shown **once, on a
+person's first visit** to `/admin`, tracked by login in D1 (`tour_progress`; `GET`/`POST /api/tour`, `src/tour.js`;
+CSRF on `POST`); **Skip** and Escape count as seen; **Tour** in the sidebar replays it. Steps (`TOUR_STEPS` in
+`public/admin.js`; step 2 opens the Inbox, then the tour returns to where it started):
+
+| # | Who | Title | Text |
+| --- | --- | --- | --- |
+| 1 | everyone | Everything people sent | New feedback lands in the Inbox. Open an item to read it in full. |
+| 2 | owners | Decide in one click | Implement has it built, Later parks it with a reminder, Deny closes it. |
+| 2 | admins | Open an item | Reply, assign an owner or move it along. Owners make the final call. |
+| 3 | everyone | See the flow | The Board shows every item by stage. Drag a card to move it on. |
+| 4 | everyone | Find any item | Search by words, page or person. Press / anywhere. |
+
+A new feature: a step with `since: TOUR_VERSION + 1` and a bumped `TOUR_VERSION` (people who saw the tour get a mini tour
+of only the new steps, once); `major: false` keeps it out of the full tour (put its text here). Staging resets empty
+`tour_progress`. `e2e/tour.spec.mjs` covers it; other specs switch it off (`localStorage['yondr-tour.off']`). The
+widget's own "Take the tour" (website toolbar) is the Website Review's and is unchanged.
