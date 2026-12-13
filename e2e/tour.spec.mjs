@@ -63,9 +63,9 @@ test('owner, first visit: the full tour once, with the decisions step; back wher
   await page.getByRole('button', { name: 'Done' }).click();
   await expect(card(page)).toHaveCount(0);
   await expect(page).toHaveURL(/#overview/);
-  const p = await progress(page);
-  expect(p.seen_version).toBeGreaterThanOrEqual(1);
-  expect(p.completed_at).toBeTruthy();
+  // Saved in the background (the tour never waits for the network).
+  await expect.poll(async () => (await progress(page)).completed_at, { timeout: 10_000 }).toBeTruthy();
+  await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await page.reload();
   await page.waitForTimeout(1500);
   await expect(card(page)).toHaveCount(0);
@@ -78,7 +78,7 @@ test('admin: Skip counts as seen; "Tour" replays it with "Open an item", not the
   await expect(card(page)).toBeVisible();
   await page.getByRole('button', { name: 'Skip' }).click();
   await expect(card(page)).toHaveCount(0);
-  expect((await progress(page)).seen_version).toBeGreaterThanOrEqual(1);
+  await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
   await page.reload();
   await page.waitForTimeout(1500);
   await expect(card(page)).toHaveCount(0);
@@ -98,7 +98,7 @@ test('a new step after a version bump: a mini tour of that step, once', async ({
   await expect(page.getByRole('dialog', { name: 'Something new' })).toBeVisible();
   await expect(page.locator('.yt-count')).toHaveText('New · 1 of 1');
   await page.getByRole('button', { name: 'Got it' }).click();
-  expect((await progress(page)).seen_version).toBe(2);
+  await expect.poll(async () => (await progress(page)).seen_version, { timeout: 10_000 }).toBe(2);
   await page.reload();
   await page.waitForTimeout(1500);
   await expect(card(page)).toHaveCount(0);

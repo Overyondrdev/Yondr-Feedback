@@ -21,7 +21,8 @@
 // `since` above what the person has seen comes back once as a mini tour; only `major` steps (the default) join the full
 // tour; a missing target is skipped; a target that is there but hidden (the phone drawer) gets the card without a
 // spotlight. The spotlight is a soft Dark Green (ink in dark mode) 2 px outline, never Lichen; the page outside is
-// dimmed. At 720 px and below the card is a bottom card. Keyboard: Tab stays in the card, Escape closes, ← → step.
+// dimmed. A step pointing into the UI kit's sidebar opens it while it is the rail. At 720 px and below the card is a
+// bottom card. Keyboard: Tab stays in the card, Escape closes, ← → step.
 // Motion only under prefers-reduced-motion: no-preference (CSS).
 //
 // Source of truth: overyondr-website-v1/scripts/shared/yondr-tour.js. Keep copies identical (each tool's CI compares).
@@ -190,7 +191,7 @@
       const $ = (s) => wrap.querySelector(s);
       const card = $('.yt-card'), ring = $('[data-yt-ring]');
       const phone = root.matchMedia ? root.matchMedia(PHONE) : { matches: false };
-      let i = 0, target = null, raf = 0;
+      let i = 0, target = null, raf = 0, peeked = false;
 
       const setVar = (el, k, v) => el.style.setProperty(k, Math.round(v) + 'px');
       function layout() {
@@ -241,6 +242,9 @@
         i = n;
         const s = live[i];
         target = res.el;
+        // A step about the UI kit's sidebar opens it (labels showing) while the sidebar is the rail (yondr-shell.js).
+        const peek = !!target && !phone.matches && !!target.closest('.y-sb') && !doc.documentElement.classList.contains('y-docked');
+        if (peek !== peeked) { doc.documentElement.classList.toggle('y-peek', peek); peeked = peek; if (peek) root.setTimeout(relayout, 230); }
         if (target && visible(target)) {
           const b = target.getBoundingClientRect();
           const room = phone.matches ? root.innerHeight * 0.55 : root.innerHeight;
@@ -296,6 +300,7 @@
         if (raf) root.cancelAnimationFrame(raf);
         wrap.remove();
         doc.documentElement.classList.remove('yt-open');
+        if (peeked) doc.documentElement.classList.remove('y-peek');
         if (done) save(cfg.version, true);
         if (back && back.isConnected && typeof back.focus === 'function') back.focus({ preventScroll: true });
         if (typeof cfg.onClose === 'function') cfg.onClose({ done: !!done, kind });
