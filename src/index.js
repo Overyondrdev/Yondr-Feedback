@@ -37,7 +37,7 @@ const ADMIN_CSP = `default-src 'none'; script-src 'self' ${PEOPLE}; style-src 's
 
 // The admin's own files, served after the sign-in: its app, the brand type and the UI kit with the portal icon map
 // (handbook 13 "UI kit", "Portal icons").
-const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js', '/yondr-icons.js', '/yondr-icons.css'];
+const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js', '/yondr-icons.js', '/yondr-icons.css', '/yondr-tour.js', '/yondr-tour.css'];
 
 /** Cache policy per bundled file. */
 export function cacheControl(path) {

@@ -290,3 +290,19 @@ test('Marketing requests: project "requests" with a topic is stored, listed, fil
   const csv = await worker.fetch(new Request(BASE + '/api/export.csv', { headers: { cookie: `yondr_session=${await session(ADMIN)}` } }), env);
   assert.match((await csv.text()).split('\r\n')[0], /,"?topic"?$/);
 });
+
+test('tour progress (handbook 13 "Tours"): by login, only goes up, CSRF on POST, bad input refused; the kit files are served', async () => {
+  const origin = BASE;
+  let r = await call('/api/tour?tour=feedback', { as: ADMIN, origin });
+  assert.deepEqual(r.data, { tour: 'feedback', seen_version: null, completed_at: null });
+  assert.equal((await call('/api/tour', { method: 'POST', as: ADMIN, origin, body: { tour: 'feedback', seen_version: 3 } })).status, 200);
+  assert.equal((await call('/api/tour', { method: 'POST', as: ADMIN, origin, body: { tour: 'feedback', seen_version: 1, done: true } })).status, 200);
+  r = await call('/api/tour?tour=feedback', { as: ADMIN, origin });
+  assert.equal(r.data.seen_version, 3);
+  assert.ok(r.data.completed_at);
+  assert.equal((await call('/api/tour?tour=feedback', { as: OWNER, origin })).data.seen_version, null);
+  assert.equal((await call('/api/tour', { method: 'POST', as: ADMIN, origin, csrf: false, body: { tour: 'feedback', seen_version: 1 } })).status, 403);
+  assert.equal((await call('/api/tour', { method: 'POST', as: ADMIN, origin, body: { tour: 'Feedback!', seen_version: 1 } })).status, 400);
+  assert.equal((await call('/api/tour?tour=feedback', { as: null, origin })).status, 401);
+  for (const f of ['/yondr-tour.js', '/yondr-tour.css']) assert.equal((await call(f, { as: ADMIN, origin: null })).status, 200, f);
+});

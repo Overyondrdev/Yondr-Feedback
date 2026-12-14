@@ -8,7 +8,9 @@ import { sleep } from './resilience.js';
 
 // Bump SCHEMA_VERSION whenever SCHEMA, ADDED_COLUMNS or AFTER change (test/schema.test.js fails until you do): the
 // stored version decides whether an isolate runs the DDL. It only ever goes up (a rollback never lowers it).
-export const SCHEMA_VERSION = 1;
+import { TOUR_TABLE } from './tour.js';
+
+export const SCHEMA_VERSION = 2; // 2: tour_progress (13 Dec 2026)
 
 export const SCHEMA = [
   // One row per key; schema_version = the SCHEMA_VERSION last applied in full.
@@ -210,6 +212,8 @@ export const SCHEMA = [
     reminded_at TEXT,
     UNIQUE (round_id, email)
   )`,
+  // The admin dashboard's tour: which version each person has seen (src/tour.js, handbook 13 "Tours").
+  TOUR_TABLE,
 ];
 
 // Columns added after the first release (2026-11, universal feedback tool). SQLite has no ADD COLUMN IF NOT EXISTS,
