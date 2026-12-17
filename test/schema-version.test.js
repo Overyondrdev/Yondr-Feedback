@@ -76,10 +76,16 @@ test('an older stored version runs the DDL again (and adds a missing column); a 
   assert.equal(await storedVersion(db), SCHEMA_VERSION + 5);
 });
 
-test('concurrent first requests share one check; two isolates upgrading at once both succeed', async () => {
+test('concurrent first requests each check (no shared promise); once done, later requests read nothing; two isolates upgrading at once both succeed', async () => {
   const db = counting(fakeD1());
+  // No promise is shared between requests: workerd fails a request that awaits a promise from a request that has
+  // ended (17 Dec 2026). Each concurrent first request does its own idempotent check, and all succeed.
   await Promise.all([ensureSchema(db), ensureSchema(db), ensureSchema(db)]);
-  assert.equal(db.n.sql.filter((s) => /FROM schema_meta/.test(s)).length, 1, 'one version read for three requests');
+  const reads = db.n.sql.filter((s) => /FROM schema_meta/.test(s)).length;
+  assert.ok(reads >= 1 && reads <= 3, 'at most one version read per request');
+  await ensureSchema(db);
+  assert.equal(db.n.sql.filter((s) => /FROM schema_meta/.test(s)).length, reads, 'nothing read once the schema is done');
+  assert.equal(await storedVersion(db), SCHEMA_VERSION);
   // Two isolates (separate caches) racing on the same database: both read "old", both run the DDL (D1 runs each batch
   // on its own; the fake runs them one after the other). Nothing fails; one row of version.
   const shared = legacyDb();
