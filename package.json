@@ -21,8 +21,8 @@
     "e2e:staging": "playwright test --config e2e/playwright.config.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
-    "wrangler": "^4.170.0"
+    "@playwright/test": "^1.66.0",
+    "wrangler": "^4.173.1"
   },
   "overrides": {
     "ws": "8.23.1"
