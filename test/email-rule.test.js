@@ -292,6 +292,17 @@ test('the Email settings page needs a sign-in; any signed-in person may open it'
   assert.equal(page.status, 200);
   assert.match(page.data, /Email settings/);
   assert.match(page.data, /\/email\.js\?v=/);
+  // Your profile (owner, 20 Dec 2026: "my profile access should be through my profile picture in the bottom of the nav"):
+  // the header (photo, name, email, role), then Email settings in place.
+  assert.match(page.data, /<h1 id="pf-h">Your profile<\/h1>/);
+  assert.match(page.data, /\/yondr-avatar\.js\?v=/);
+  assert.ok(page.data.indexOf('id="profile"') < page.data.indexOf('id="email"'), 'the header comes first');
+});
+
+test('the admin’s profile picture at the foot of the sidebar opens Your profile (/email)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const admin = readFileSync(new URL('../public/admin.js', import.meta.url), 'utf8');
+  assert.match(admin, /me: \{ email: S\.me\.email, name: S\.me\.name \|\| name\(S\.me\.email\), role: 'Feedback admin', href: '\/email' \}/);
 });
 
 // ------------------------------------------------------------------ each person's choices (handbook 06 "Email settings: each person chooses")

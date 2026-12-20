@@ -617,7 +617,9 @@ sets that kind to Off for that person (a roundup with both mentions and everythi
 opens Email settings.
 
 **Email settings** — in the widget's **My feedback** tab and on its own page, **https://feedback.overyondrdev.com/email**
-(any signed-in person; every email links there). Three rows, each a choice (default first); the roundup fields appear
+(any signed-in person; every email links there). That page is **Your profile**: your Google photo (or initials), name,
+email and role first, then Email settings; in the admin dashboard your profile picture at the foot of the sidebar opens
+it (owner, 20 Dec 2026: "my profile access should be through my profile picture in the bottom of the nav"). Three rows, each a choice (default first); the roundup fields appear
 only when a roundup is picked. **Subscribe** = turning a kind (or a roundup) on here.
 
 | Kind | Choices |
