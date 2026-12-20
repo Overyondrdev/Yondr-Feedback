@@ -162,11 +162,15 @@ test('Email settings in the widget: three choices, roundup time only when a roun
   await expect(panel.getByLabel(/Weekly on/)).toHaveValue('1');
   await panel.getByLabel(/Weekly on/).selectOption('3');
   await expect(panel.getByLabel(/Only on working days/)).toBeChecked();
+  // Each change saves on its own: wait until the last one has landed before reading them back.
+  await expect.poll(async () => (await (await call(page, 'GET', 'me')).json()).email_settings).toMatchObject({ asks: 'now', mentions: 'off', other: 'weekly', hour: '16:00', day: 3, working_days: true });
   const me = await (await call(page, 'GET', 'me')).json();
   expect(me.email_me).toBe(false);
-  expect(me.email_settings).toMatchObject({ asks: 'now', mentions: 'off', other: 'weekly', hour: '16:00', day: 3, working_days: true });
   await page.goto('/email');
   await expect(page.getByRole('heading', { name: 'Email settings' })).toBeVisible();
+  // /email is Your profile: the header first (photo or initials, name, email and role).
+  await expect(page.locator('#profile .y-av')).toBeVisible();
+  await expect(page.locator('#pf-who')).toContainText(P.staff);
   await expect(page.getByLabel(/^Mentioned/)).toHaveValue('off');
   await expect(page.getByLabel(/^Everything else/)).toHaveValue('weekly');
   await expect(page.getByLabel(/Roundup time/)).toHaveValue('16:00');
