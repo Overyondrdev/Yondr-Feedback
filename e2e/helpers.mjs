@@ -30,6 +30,8 @@ async function staging(method, path, data) {
 export const reset = (seed = false) => staging('POST', '/__staging/reset', { seed });
 /** Emails the tool would have sent (newest first). */
 export const outbox = async () => (await staging('GET', '/__staging/outbox.json')).emails;
+/** Send waiting emails as if `minutes` later (a mention waits 10 minutes; the hour per item). Same code as the real flush. */
+export const flush = (minutes) => staging('POST', '/__staging/flush', { minutes });
 /** Pretend Yondr Ops reported an auto-fix event for an item (same code as the real Ops call). */
 export const opsEvent = (feedbackId, event, extra = {}) => staging('POST', '/__staging/ops-event', { feedback_id: feedbackId, event, ...extra });
 

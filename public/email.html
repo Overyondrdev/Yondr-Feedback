@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <!-- Email settings: https://feedback.overyondrdev.com/email (any signed-in person; every email's footer links here).
+         The email rule: overyondr-website-v1 handbook 06 "Emails to people". App code in email.js. -->
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#FCFDF8" />
+    <title>Email settings · Yondr Feedback</title>
+    <link rel="icon" href="/brand/yondr-dark-green.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/yondr-type.css?v=__HASH__" />
+    <link rel="stylesheet" href="/yondr-ui.css?v=__HASH__" />
+    <style>
+      body { margin: 0; background: var(--y-bg); color: var(--y-ink); font-family: var(--y-font, system-ui, sans-serif); }
+      main { max-width: 620px; margin: 0 auto; padding: 32px 16px 64px; }
+      header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+      h1 { font-size: 26px; margin: 0; color: var(--y-head); }
+      .intro { margin: 0 0 18px; color: var(--y-sub); }
+      .row { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; align-items: center; padding: 16px 0; border-top: 1px solid var(--y-hair); }
+      .row:first-child { border-top: 0; padding-top: 0; }
+      .row b { color: var(--y-head); }
+      .row p { grid-column: 1 / -1; margin: 0; color: var(--y-sub); font-size: 14px; }
+      .row input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--y-accent); }
+      .row select { width: auto; min-width: 150px; max-width: 100%; }
+      .lock { font-size: 13px; color: var(--y-sub); }
+      .status { min-height: 1.5em; margin-top: 14px; font-size: 14px; color: var(--y-ok); }
+      .status.bad { color: var(--y-bad); }
+      @media (max-width: 420px) { .row { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><img src="/brand/yondr-dark-green.svg" alt="Yondr" width="90" /><h1>Email settings</h1></header>
+      <p class="intro">Choose how and how often the feedback tool emails you. Anything not emailed waits in the app (My feedback in the feedback panel, and the Dev Portal home). Subscribe by turning a kind on; every email has a link back here.</p>
+      <section class="y-card y-card--pad" aria-labelledby="em-h">
+        <h2 id="em-h" class="y-vh">Your emails</h2>
+        <div id="settings" aria-live="polite"><p class="intro">Loading…</p></div>
+        <div id="status" class="status" role="status"></div>
+      </section>
+    </main>
+    <script src="/email.js?v=__HASH__" defer></script>
+  </body>
+</html>

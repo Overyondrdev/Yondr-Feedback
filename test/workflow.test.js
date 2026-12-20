@@ -127,7 +127,8 @@ test('Assign to…: the brand team assigns; the assignee is emailed, sees "Assig
   assert.equal(r.data.item.assignee, null, 'no email address for non-admins');
   const mail = sent.find((m) => m.url.includes('resend') && m.body.to[0] === OTHER);
   assert.ok(mail, 'the assignee is emailed');
-  assert.match(mail.body.subject, /assigned you a comment on Flyer option 1/);
+  assert.match(mail.body.subject, /^Please handle: a comment on Flyer option 1 assigned to you/);
+  assert.match(mail.body.text, /assigned you a comment on Flyer option 1/);
   const mine = (await list(OTHER)).data.items[0];
   assert.equal(mine.assigned_to_me, true);
   assert.equal((await setState(OTHER, a.data.id, 'wont_change', 'Not for me to decide')).status, 403);
@@ -161,8 +162,11 @@ test('states: Open → In progress → Done, or Won\'t change with a reason the 
   assert.equal(w.data.comments.at(-1).body, 'Won’t change: Purple is not a brand colour.');
   const seen = (await list(VIEWER)).data.items[0];
   assert.equal(seen.decision_reason, 'Purple is not a brand colour.');
-  const mail = sent.find((m) => m.url.includes('resend') && m.body.to[0] === VIEWER);
-  assert.match(mail.body.text, /Purple is not a brand colour/);
+  // News, not an ask (the email rule): the author sees it on the asset and in My feedback; no email.
+  assert.ok(!sent.some((m) => m.url.includes('resend') && m.body.to[0] === VIEWER));
+  const note = env.DB.sqlite.prepare("SELECT detail, outcome FROM author_notices WHERE kind = 'comment' AND recipient = ?").get(VIEWER);
+  assert.match(note.detail, /Purple is not a brand colour/);
+  assert.equal(note.outcome, 'bell');
   // Site feedback keeps the dashboard's workflow.
   const site = await call('feedback', { method: 'POST', as: VIEWER, body: { project: 'v2', type: 'idea', message: 'site idea', url: 'https://v2.overyondrdev.com/', path: '/' } });
   assert.equal((await setState(BRAND, site.data.id, 'done')).status, 404);

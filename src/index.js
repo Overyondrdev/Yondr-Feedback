@@ -7,6 +7,10 @@
 //   /api/*            the feedback API (sign-in required; CORS + CSRF rules in ./http.js)
 //   POST /api/ops/*   Yondr Ops, server to server: X-Ops-Token instead of a sign-in, plus the CSRF rule (./opsync.js)
 //   GET /api/ops/health  Yondr Ops' deep check: X-Ops-Token only, { ok, db_ms } (./opsync.js)
+//   /email            Email settings (sign-in required; any signed-in person; every email's footer links here)
+//   /unsubscribe?t=   one-click unsubscribe from an email (NO sign-in: mail apps call it without cookies; the HMAC-signed
+//                     token is the permission and can only turn one optional kind off for the person it names;
+//                     GET shows a button, POST turns it off; ./notify.js unsubscribeRoute)
 //   /__staging/*      the staging twin's tools (STAGING = "1" only; a plain 404 in production; ./staging.js)
 // Every other request needs a valid Yondr sign-in (yondr_session cookie): pages redirect to the sign-in page,
 // the API answers 401 JSON. Static files are bundled into the script (src/static.generated.js, from public/).
@@ -20,6 +24,7 @@ import { ensureSchema } from './schema.js';
 import { isStaging, stagingRoute, withRibbon } from './staging.js';
 import { serveFont } from './yondr-fonts.js';
 import { HUB_PREFIX } from './hub.js';
+import { unsubscribeRoute } from './notify.js';
 // The Yondr home's hub API (src/hub.js) lives on the binding-only entrypoint `Hub`: only a Worker with a service binding
 // { entrypoint: "Hub" } reaches it; on the public host /api/hub/* is a plain 404.
 export { Hub } from './hub.js';
@@ -37,13 +42,13 @@ const ADMIN_CSP = `default-src 'none'; script-src 'self' ${PEOPLE}; style-src 's
 
 // The admin's own files, served after the sign-in: its app, the brand type and the UI kit with the portal icon map
 // (handbook 13 "UI kit", "Portal icons").
-const ADMIN_FILES = ['/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js', '/yondr-icons.js', '/yondr-icons.css', '/yondr-tour.js', '/yondr-tour.css'];
+const ADMIN_FILES = ['/email.js', '/admin.js', '/admin.css', '/yondr-type.css', '/yondr-ui.css', '/yondr-shell.js', '/yondr-avatar.js', '/yondr-icons.js', '/yondr-icons.css', '/yondr-tour.js', '/yondr-tour.css'];
 
 /** Cache policy per bundled file. */
 export function cacheControl(path) {
   if (path === '/widget.js') return 'public, max-age=300';                    // embedders pick up changes within 5 min
   if (path.startsWith('/brand/')) return 'public, max-age=2592000';          // logos and fonts: 30 days
-  if (path === '/admin.html') return 'private, no-cache';                     // always revalidate; refs carry ?v=hash
+  if (path === '/admin.html' || path === '/email.html') return 'private, no-cache';                     // always revalidate; refs carry ?v=hash
   if (ADMIN_FILES.includes(path)) return 'private, max-age=31536000, immutable';
   return 'public, max-age=86400';
 }
@@ -144,6 +149,12 @@ async function handle(request, env, ctx) {
     }
   }
 
+  // One-click unsubscribe (RFC 8058): the signed token instead of a sign-in; changes one person's optional emails only.
+  if (path === '/unsubscribe') {
+    await ensureSchema(env.DB);
+    return withHeaders(await unsubscribeRoute(request, env), COMMON);
+  }
+
   const user = await currentUser(request, env).catch(() => null);
 
   // The staging twin's tools (test sign-in, reset, outbox, test page). A plain 404 in production: ./staging.js.
@@ -164,6 +175,10 @@ async function handle(request, env, ctx) {
   if (path === '/admin') {
     const res = serveFile(request, '/admin.html');
     // Staging only: the "STAGING · test data" ribbon (and [STAGING] in the tab title).
+    return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
+  }
+  if (path === '/email') {
+    const res = serveFile(request, '/email.html');
     return isStaging(env) && res.status === 200 ? withRibbon(res) : res;
   }
   if (ADMIN_FILES.includes(path)) return serveFile(request, path);

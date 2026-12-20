@@ -76,23 +76,24 @@ test('isNews: only someone else’s status change or public reply', () => {
   assert.equal(isNews({ id: 2, author_email: 'nobody' }, ADMIN, 'status', { from: 'new', to: 'done' }), false);
 });
 
-test('composeEmail: one digest, net status change, replies, how to turn it off; no other addresses', () => {
+test('composeEmail: an ask names the item and what is needed; what else waited comes along; why, one button, settings; no addresses', () => {
   const item = { id: 7, author_email: STAFF, project: 'v1', title: 'Menu broken', message: 'x', url: 'https://v1.overyondrdev.com/about', page_title: 'About' };
   const m = composeEmail(item, [
     { kind: 'status', detail: { from: 'new', to: 'reviewing' }, created_at: 't1' },
-    { kind: 'comment', detail: { body: 'Looking at it', by: 'team' }, created_at: 't2' },
-    { kind: 'status', detail: { from: 'reviewing', to: 'done' }, created_at: 't3' },
-  ]);
-  assert.equal(m.subject, 'Updates on your feedback #7');
-  assert.match(m.text, /Status: New → Done/);
-  assert.match(m.text, /The team replied/);
-  assert.match(m.text, /Looking at it/);
-  assert.match(m.text, /turn it off/);
-  assert.match(m.text, /https:\/\/v1\.overyondrdev\.com\/about/);
+    { kind: 'comment', detail: { body: 'Which browser?', by: 'team', question: true, actor: ADMIN }, created_at: 't2' },
+    { kind: 'comment', detail: { body: 'Looking at it', by: 'yondr-ops' }, created_at: 't3' },
+  ], { names: { [ADMIN]: 'Ben A.' }, settings: `${BASE}/email` });
+  assert.equal(m.subject, 'Please answer: a question about your feedback #7 “Menu broken”');
+  assert.match(m.text, /Ben A\. asked you a question/);
+  assert.match(m.text, /Which browser\?/);
+  assert.match(m.text, /Status: New → In review/);
+  assert.match(m.text, /Yondr Ops \(automatic\) replied/);
+  assert.match(m.text, /Answer the question: https:\/\/v1\.overyondrdev\.com\/about/);
+  assert.match(m.text, /You're getting this because Ben A\. asked you a question/);
+  assert.match(m.text, /Email settings: https:\/\/feedback\.overyondrdev\.com\/email/);
   assert.doesNotMatch(m.text, /@overyondr\.com/);
-  assert.equal(composeEmail(item, [{ kind: 'status', detail: { from: 'new', to: 'done' } }]).subject, 'Your feedback #7 is now Done');
-  assert.equal(composeEmail(item, [{ kind: 'comment', detail: { body: 'x', by: 'yondr-ops' } }]).subject, 'New reply on your feedback #7');
-  assert.match(composeEmail(item, [{ kind: 'comment', detail: { body: 'x', by: 'yondr-ops' } }]).text, /Yondr Ops \(automatic\)/);
+  assert.equal((m.html.match(/<a href=/g) || []).length, 2, 'one button and the settings link');
+  assert.match(m.html, />Answer the question</);
 });
 
 test('opsEffect: verified → Done; reverted/rejected → In review; Won’t do is kept with an internal note', () => {
@@ -116,22 +117,25 @@ test('shortName and settings validation', () => {
 });
 
 // ------------------------------------------------------------------ emails to authors
-test('a reply and a status change by an admin email the author once; more news within the hour waits', async () => {
+test('a status change and a reply stay in the app; a question emails the author right away, and so does the next one', async () => {
   await setup();
   const { data } = await newItem();
   await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'reviewing' } });
+  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Thanks, looking at it' } });
+  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Only us', internal: true } });
+  assert.equal(mails.length, 0, 'updates need nothing from the author');
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM author_notices WHERE outcome = 'bell'").get().n, 2);
+  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Can you tell us which browser?', kind: 'question' } });
   assert.equal(mails.length, 1);
   assert.deepEqual(mails[0].to, [STAFF]);
   assert.match(mails[0].from, /feedback@overyondrdev\.com/);
-  assert.match(mails[0].subject, /now In review/);
-  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Can you tell us which browser?' } });
-  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Only us', internal: true } });
-  assert.equal(mails.length, 1, 'the second email waits for the hour');
-  const r = await flushNotices(env, { nowMs: Date.now() + WINDOW_MS + 1000 });
-  assert.equal(r.sent, 1);
-  assert.equal(mails.length, 2);
-  assert.match(mails[1].text, /which browser/);
-  assert.doesNotMatch(mails[1].text, /Only us/, 'internal notes never go out');
+  assert.match(mails[0].subject, /^Please answer: a question about your feedback #\d+/);
+  assert.equal(mails[0].reply_to, ADMIN, 'Reply-To the person who asked');
+  assert.deepEqual(mails[0].headers, { 'List-Unsubscribe': `<${BASE}/email>` }, 'an ask: the link opens the settings, no one-click');
+  assert.doesNotMatch(mails[0].text, /Only us/, 'internal notes never go out');
+  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'And which page?', kind: 'question' } });
+  assert.equal(mails.length, 2, 'an ask is never held back by the hourly limit');
+  assert.match(mails[1].text, /which page/);
 });
 
 test('the author’s own changes and replies are not emailed', async () => {
@@ -142,37 +146,54 @@ test('the author’s own changes and replies are not emailed', async () => {
   assert.equal(mails.length, 0);
 });
 
-test('"Email me about my feedback" off: nothing is sent; GET/PATCH me carry the choice', async () => {
+test('Email settings: the rule as defaults; every choice can be set; asks never off; the older bodies still work', async () => {
   await setup();
   const me = await call('me');
   assert.equal(me.data.email_me, true, 'on by default');
   assert.equal(me.data.emails_on, true);
   assert.equal(me.data.page_visibility, 'own');
+  const s0 = me.data.email_settings;
+  assert.deepEqual([s0.asks, s0.mentions, s0.other, s0.hour, s0.day, s0.working_days, s0.timezone, s0.url], ['now', 'now', 'off', '09:00', 1, true, 'America/New_York', `${BASE}/email`]);
+  assert.deepEqual(s0.choices.mentions, ['now', 'hourly', 'daily', 'weekly', 'off']);
   const off = await call('me', { method: 'PATCH', body: { email_me: false } });
   assert.equal(off.data.email_me, false);
+  assert.equal(off.data.email_settings.mentions, 'off');
   assert.equal((await call('me', { method: 'PATCH', body: { email_me: 'no' } })).status, 400);
+  assert.equal((await call('me', { method: 'PATCH', body: { asks: 'off' } })).status, 400, 'asks can\'t be turned off');
+  assert.equal((await call('me', { method: 'PATCH', body: { hour: '03:00' } })).status, 400, 'outside 8:00–18:00');
+  assert.equal((await call('me', { method: 'PATCH', body: { day: 9 } })).status, 400);
+  assert.equal((await call('me', { method: 'PATCH', body: { other: 'hourly' } })).status, 400, 'no hourly roundup for everything else');
+  const all = await call('me', { method: 'PATCH', body: { asks: 'twice', mentions: 'weekly', other: 'daily', hour: '16:00', day: 3, working_days: false } });
+  assert.deepEqual([all.data.email_settings.asks, all.data.email_settings.mentions, all.data.email_settings.other, all.data.email_settings.hour, all.data.email_settings.day, all.data.email_settings.working_days],
+    ['twice', 'weekly', 'daily', '16:00', 3, false]);
+  assert.equal(all.data.digest, true);
+  // Older bodies: { summary } and { digest }.
+  assert.equal((await call('me', { method: 'PATCH', body: { summary: null } })).data.email_settings.other, 'off');
+  const sum = await call('me', { method: 'PATCH', body: { summary: '14:00' } });
+  assert.deepEqual([sum.data.email_settings.other, sum.data.email_settings.hour], ['daily', '14:00']);
+  assert.equal((await call('me', { method: 'PATCH', body: { digest: true } })).data.email_settings.hour, '14:00', 'keeps the hour they picked');
+  await call('me', { method: 'PATCH', body: { asks: 'now', mentions: false } });
   const { data } = await newItem();
-  await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'done' } });
-  assert.equal(mails.length, 0);
-  const row = env.DB.sqlite.prepare('SELECT outcome FROM author_notices').get();
-  assert.equal(row.outcome, 'off');
+  await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Which browser?', kind: 'question' } });
+  assert.equal(mails.length, 1, 'a question still arrives with mentions off');
 });
 
-test('without RESEND_API_KEY nothing is queued or sent', async () => {
-  delete env.RESEND_API_KEY;
+test('an old "Email me" off and "Daily digest" on carry over without rewriting the row', async () => {
   await setup();
-  const { data } = await newItem();
-  await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'done' } });
-  assert.equal(mails.length, 0);
-  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM author_notices').get().n, 0);
-  assert.equal((await call('me')).data.emails_on, false);
+  env.DB.sqlite.prepare("INSERT INTO notify_prefs (email, email_me, digest, updated_at) VALUES (?, 0, 1, 'x')").run(STAFF);
+  const me = await call('me');
+  assert.equal(me.data.email_settings.mentions, 'off');
+  assert.equal(me.data.email_settings.other, 'daily');
+  assert.equal(me.data.email_settings.hour, '09:00');
+  const row = env.DB.sqlite.prepare('SELECT mentions_mode, other_mode, roundup_hour FROM notify_prefs WHERE email = ?').get(STAFF);
+  assert.deepEqual({ ...row }, { mentions_mode: null, other_mode: null, roundup_hour: null }, 'read-time mapping only');
 });
 
 // ------------------------------------------------------------------ Yondr Ops → feedback
 const opsCall = (body, { token = TOKEN, origin = 'https://ops.overyondrdev.com', csrf = true } = {}) => call('/api/ops/autofix', {
   method: 'POST', as: null, body, headers: { 'x-ops-token': token, origin, ...(csrf ? {} : { 'x-yondr-feedback': '' }) } });
 
-test('Ops: a verified fix sets the item to Done with a public comment, once; the author is emailed', async () => {
+test('Ops: a verified fix sets the item to Done with a public comment, once; the author sees it in the app', async () => {
   await setup();
   const { data } = await newItem();
   const r = await opsCall({ feedback_id: data.id, autofix_id: 12, event: 'verified', live_since: '2026-12-03T14:05:00Z' });
@@ -183,9 +204,8 @@ test('Ops: a verified fix sets the item to Done with a public comment, once; the
   assert.equal(d.data.comments.length, 1);
   assert.equal(d.data.comments[0].author_email, 'yondr-ops');
   assert.match(d.data.comments[0].body, /Fixed automatically — live since 3 Dec 2026, 14:05 UTC/);
-  assert.equal(mails.length, 1, 'one email with the status and the comment');
-  assert.match(mails[0].text, /Status: New → Done/);
-  assert.match(mails[0].text, /Yondr Ops \(automatic\)/);
+  assert.equal(mails.length, 0, 'news, not an ask: the author sees it under My feedback');
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM author_notices WHERE feedback_id = ? AND outcome = 'bell'").get(data.id).n, 2);
   const again = await opsCall({ feedback_id: data.id, autofix_id: 12, event: 'verified' });
   assert.equal(again.data.duplicate, true);
   const act = env.DB.sqlite.prepare("SELECT actor FROM activity WHERE action = 'ops_autofix'").all();
@@ -259,12 +279,14 @@ test('"On this page": off by default; when on, others’ items with names (no em
   assert.equal((await call(`feedback/${data.id}`)).status, 404, 'details, screenshots and comments stay private');
 });
 
-test('an email being sent right now counts for the hour: a second flush waits', async () => {
+test('an email being sent right now counts for the hour: a mention waits for it', async () => {
   await setup();
   const { data } = await newItem();
   const now = new Date().toISOString();
-  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at, sent_at, outcome) VALUES (?, ?, 'status', '{\"from\":\"new\",\"to\":\"reviewing\"}', ?, ?, 'sending')").run(data.id, STAFF, now, now);
-  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, 'comment', '{\"body\":\"hi\"}', ?)").run(data.id, STAFF, now);
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  env.DB.sqlite.prepare("INSERT INTO mentions (feedback_id, email, by_email, created_at) VALUES (?, ?, ?, ?)").run(data.id, OTHER, ADMIN, old);
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at, sent_at, outcome) VALUES (?, ?, 'mention', '{\"body\":\"x\"}', ?, ?, 'sending')").run(data.id, OTHER, now, now);
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, 'mention', '{\"body\":\"hi\"}', ?)").run(data.id, OTHER, old);
   const r = await flushNotices(env);
   assert.equal(r.sent, 0);
   assert.equal(r.waiting, 1);

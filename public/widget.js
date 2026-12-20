@@ -580,6 +580,16 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .plus[aria-pressed=true]{background:var(--g);border-color:var(--g);color:var(--ow)}\
 .prefs{display:flex;align-items:flex-start;gap:8px;margin:14px 2px 0;font-size:12.5px;color:var(--muted)}\
 .prefs input{margin-top:2px;width:16px;height:16px;accent-color:var(--g)}\
+.emails{margin:18px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--ow)}\
+.emails h3{margin:0 0 4px;font-size:14px}\
+.emails .why{margin:0 0 8px;font-size:12px;color:var(--muted)}\
+.emails .prefs{margin:10px 0 0}\
+.emails .prefs label b{display:block;color:var(--ob);font-weight:700}\
+.emails .prefs input:disabled{opacity:.6}\
+.emails .sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 0;font-size:12.5px;color:var(--muted)}\
+.emails .sum label{flex:1 1 180px}\
+.emails .sum label b{display:block;color:var(--ob);font-weight:700}\
+.emails .sum select{min-height:36px;width:auto;max-width:100%}\
 .empty h3{margin-bottom:8px}\
 .back{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--g);font-weight:600;padding:0;margin-bottom:12px}\
 .detail .msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 12px;font-size:14.5px}\
@@ -1838,20 +1848,63 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   function statusPill(s) { return el('span', { class: 'pill s-' + s, text: STATUS[s] || s }); }
   function typeName(t) { var x = TYPES.filter(function (y) { return y[0] === t; })[0]; return x ? x[1] : t; }
 
-  // "Email me about my feedback" (on by default): replies and status changes, at most one email per item an hour.
+  // Email settings (README "Emails to people"; handbook 06 "Email settings: each person chooses"): three rows, each a
+  // choice; the roundup time (and day) only when a roundup is picked. Everything not emailed stays under My feedback.
+  var EM_LABELS = {
+    asks: [['now', 'Email right away'], ['twice', 'Twice a day (9:00 and 14:00 ET)']],
+    mentions: [['now', 'Email right away'], ['hourly', 'Hourly roundup'], ['daily', 'Daily roundup'], ['weekly', 'Weekly roundup'], ['off', 'Off (in the app only)']],
+    other: [['off', 'Off (in the app only)'], ['daily', 'Daily roundup'], ['weekly', 'Weekly roundup']],
+  };
+  var EM_DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   function emailPrefs() {
     var me = state.me;
     if (!me || typeof me.email_me !== 'boolean' || !me.emails_on) return null;
-    var box = el('input', { type: 'checkbox', id: 'yfb-email-me' });
-    box.checked = me.email_me;
-    box.addEventListener('change', function () {
-      box.disabled = true;
-      api('me', { method: 'PATCH', body: { email_me: box.checked } }).then(function (m) {
-        state.me = m; box.disabled = false;
-        toast(m.email_me ? 'We’ll email you about replies and status changes' : 'No more emails about your feedback');
-      }).catch(function (e) { box.checked = !box.checked; box.disabled = false; toast(e.message); });
-    });
-    return el('div', { class: 'prefs' }, [box, el('label', { for: 'yfb-email-me', text: 'Email me about my feedback (replies and status changes, at most one email per item an hour)' })]);
+    var s = me.email_settings || { asks: 'now', mentions: me.email_me ? 'now' : 'off', other: 'off', hour: '09:00', day: 1, working_days: true, choices: { hours: [] } };
+    function save(body, ctl) {
+      ctl.disabled = true;
+      var id = ctl.id;
+      function refocus() { var n = bodyEl.querySelector('#' + id); if (n) n.focus(); }
+      api('me', { method: 'PATCH', body: body }).then(function (m) {
+        state.me = m; toast('Email settings saved'); render(); refocus();
+      }).catch(function (e) { ctl.disabled = false; toast(e.message); render(); refocus(); });
+    }
+    function choice(key, label, hint) {
+      var id = 'yfb-em-' + key;
+      var sel = el('select', { id: id, class: 'select', 'aria-describedby': id + '-d' }, EM_LABELS[key].map(function (o) { return el('option', { value: o[0], text: o[1] }); }));
+      sel.value = s[key];
+      sel.addEventListener('change', function () { var b = {}; b[key] = sel.value; save(b, sel); });
+      return el('div', { class: 'sum' }, [el('label', { for: id }, [el('b', { text: label }), el('span', { id: id + '-d', text: hint })]), sel]);
+    }
+    var kids = [
+      el('h3', { id: 'yfb-em-h', text: 'Email settings' }),
+      el('p', { class: 'why', text: 'Choose how and how often we email you. What isn’t emailed shows here, under My feedback.' }),
+      choice('asks', 'Asked to act', 'A question for you, a review, a comment assigned to you. Never off: someone is waiting.'),
+      choice('mentions', 'Mentioned', 'When someone @mentions you. Right away = after 10 minutes, bundled.'),
+      choice('other', 'Everything else', 'Replies and status changes on your feedback.'),
+    ];
+    var daily = s.mentions === 'daily' || s.other === 'daily';
+    var weekly = s.mentions === 'weekly' || s.other === 'weekly';
+    if (daily || weekly) {
+      var hour = el('select', { id: 'yfb-em-hour', class: 'select' }, (s.choices && s.choices.hours || []).map(function (t) {
+        var h = parseInt(t, 10);
+        return el('option', { value: t, text: (h % 12 || 12) + ':00 ' + (h < 12 ? 'am' : 'pm') + ' ET' });
+      }));
+      hour.value = s.hour;
+      hour.addEventListener('change', function () { save({ hour: hour.value }, hour); });
+      var row = [el('label', { for: 'yfb-em-hour' }, [el('b', { text: 'Roundup time' }), el('span', { text: 'One email listing everything since the last; never sent empty.' })]), hour];
+      kids.push(el('div', { class: 'sum' }, row));
+      if (weekly) {
+        var day = el('select', { id: 'yfb-em-day', class: 'select' }, EM_DAYS.map(function (d, i) { return el('option', { value: String(i), text: d }); }));
+        day.value = String(s.day);
+        day.addEventListener('change', function () { save({ day: Number(day.value) }, day); });
+        kids.push(el('div', { class: 'sum' }, [el('label', { for: 'yfb-em-day' }, [el('b', { text: 'Weekly on' })]), day]));
+      }
+      var wd = el('input', { type: 'checkbox', id: 'yfb-em-wd' });
+      wd.checked = s.working_days !== false;
+      wd.addEventListener('change', function () { save({ working_days: wd.checked }, wd); });
+      kids.push(el('div', { class: 'prefs' }, [wd, el('label', { for: 'yfb-em-wd' }, [el('b', { text: 'Only on working days' })])]));
+    }
+    return el('section', { class: 'emails', 'aria-labelledby': 'yfb-em-h' }, kids);
   }
 
   function renderMine() {

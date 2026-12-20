@@ -122,10 +122,23 @@ test('staging emails go to the Outbox; the Ops simulator uses the real code; rib
   const sim = await req('/__staging/ops-event', { method: 'POST', body: { feedback_id: item.id, event: 'verified' }, headers: { 'x-staging-key': CI_KEY } });
   assert.equal(sim.status, 200);
   assert.equal(sim.data.status, 'done');
-  const out = await req('/__staging/outbox.json', { headers: { 'x-staging-key': CI_KEY } });
+  // A verified fix is news, not an ask (the email rule): the app only. A question to the author is emailed (Outbox).
+  let out = await req('/__staging/outbox.json', { headers: { 'x-staging-key': CI_KEY } });
+  assert.equal(out.data.emails.length, 0);
+  const q = await req(`/api/feedback/${item.id}/comments`, { method: 'POST', body: { body: 'Which browser was it?', kind: 'question' },
+    headers: { ...(await asTest(ADMIN)), origin: BASE, 'x-yondr-feedback': '1', 'content-type': 'application/json' } });
+  assert.equal(q.status, 200);
+  out = await req('/__staging/outbox.json', { headers: { 'x-staging-key': CI_KEY } });
   assert.equal(out.data.emails.length, 1);
   assert.equal(out.data.emails[0].to_email, STAFF);
-  assert.match(out.data.emails[0].text, /Fixed automatically/);
+  assert.match(out.data.emails[0].subject, /^Please answer: a question about your feedback/);
+  assert.match(out.data.emails[0].text, /Email settings: https:\/\/staging-feedback\.overyondrdev\.com\/email/);
+  assert.equal(out.data.emails[0].reply_to, ADMIN);
+  assert.deepEqual(JSON.parse(out.data.emails[0].headers), { 'List-Unsubscribe': '<https://staging-feedback.overyondrdev.com/email>' });
+  const fl = await req('/__staging/flush', { method: 'POST', body: { minutes: 11 }, headers: { 'x-staging-key': CI_KEY, 'content-type': 'application/json' } });
+  assert.equal(fl.status, 200);
+  assert.equal(typeof fl.data.sent, 'number');
+  assert.equal((await req('/__staging/flush', { method: 'POST', body: {} })).status, 403, 'CI key only');
   const admin = await req('/admin', { headers: await asTest(ADMIN) });
   assert.match(admin.text, /<title>\[STAGING\]/);
   assert.match(admin.text, /aria-label="Staging"/);

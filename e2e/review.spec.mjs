@@ -4,7 +4,7 @@
 // (the colleague can then see the thread and gets one email in the Outbox), resolving your own, the review state and
 // digest, and "Try it as someone else" coming from a portal's staging twin. Fictional people and comments only.
 import { expect, test } from '@playwright/test';
-import { api, call, KEY, outbox, P, pageAs } from './helpers.mjs';
+import { api, call, flush, KEY, outbox, P, pageAs } from './helpers.mjs';
 
 const ASSETS = 'https://staging-assets.overyondrdev.com';
 test.describe.configure({ mode: 'serial' });
@@ -118,8 +118,13 @@ test('Agree / Disagree, an @mention that emails the colleague once, and the auth
   const reply = await call(bea, 'POST', `feedback/${ids.clear}/comments`, { body: 'Val, can you check the clear space with the printer?', mentions: [P.assetViewer] });
   expect(reply.status()).toBe(200);
   await bea.context().close();
-  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.assetViewer && /mentioned you on Sample flyer: Review demo/.test(m.subject)).length).toBe(1);
-  const mail = (await outbox()).find((m) => m.to_email === P.assetViewer);
+  // A mention waits 10 minutes (the email rule): nothing yet; then one email, with a one-click unsubscribe.
+  const mentioned = (m) => m.to_email === P.assetViewer && /mentioned you on Sample flyer: Review demo/.test(m.subject);
+  expect((await outbox()).filter(mentioned).length).toBe(0);
+  await flush(11);
+  await expect.poll(async () => (await outbox()).filter(mentioned).length).toBe(1);
+  const mail = (await outbox()).find(mentioned);
+  expect(JSON.parse(mail.headers)['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
   expect(mail.text).toContain(`${ASSETS}/a/smprevdemo?comment=${ids.clear}`);
 
   const val = await pageAs(browser, P.assetViewer);
@@ -138,7 +143,7 @@ test('Agree / Disagree, an @mention that emails the colleague once, and the auth
 test('assign and states: the brand team assigns (the assignee is emailed), the assignee moves it on, Won\'t change needs a reason', async ({ browser }) => {
   const bea = await pageAs(browser, P.assetAdmin);
   expect((await call(bea, 'POST', `feedback/${ids.date}/assign`, { email: P.assetContributor })).status()).toBe(200);
-  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.assetContributor && /assigned you a comment/.test(m.subject)).length).toBe(1);
+  await expect.poll(async () => (await outbox()).filter((m) => m.to_email === P.assetContributor && /^Please handle: a comment on .* assigned to you/.test(m.subject)).length).toBe(1);
   expect((await call(bea, 'POST', `feedback/${ids.overall}/state`, { state: 'wont_change' })).status()).toBe(400);
   expect((await (await call(bea, 'POST', `feedback/${ids.overall}/state`, { state: 'wont_change', reason: 'Keeping this layout.' })).json()).item.status).toBe('wont_do');
   await bea.context().close();

@@ -181,7 +181,7 @@ test('a Brand admin asks a follow-up question; the author is emailed and answers
   assert.equal(JSON.parse(notices[0].detail).question, true);
   const mail = sent.find((s) => s.url.includes('resend'));
   assert.ok(mail, 'an email went out');
-  assert.match(mail.body.subject, /A question about your feedback #\d+/);
+  assert.match(mail.body.subject, /^Please answer: a question about your feedback #\d+ “The photo looks dark”/);
   assert.match(mail.body.text, /asked you a question/);
   assert.match(mail.body.text, /\/a\/usedufly1\/flyer-option-1\?comment=\d+/);
   // The author sees it, flagged, and answers. The author can't send a "question" to themselves.

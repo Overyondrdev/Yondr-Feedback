@@ -23,7 +23,7 @@ CORS, hosts or deploys.
 | `src/ops.js` | Reports new/changed items to Yondr Ops (auto-fix triage, `feedback_critical`); no personal data |
 | `src/client-errors.js` | Browser-error reports from embedding pages (`/api/client-errors`): redaction, rate limit, Ops forwarding |
 | `src/auth.js` | Who is signed in (Yondr session; `DEV_EMAIL` locally; staging test sign-in) and their admin role |
-| `src/notify.js`, `src/opsync.js`, `src/settings.js`, `src/people.js` | Emails to authors; routes Yondr Ops calls; tool settings; names from the people directory (read-only KV) |
+| `src/notify.js`, `src/opsync.js`, `src/settings.js`, `src/people.js` | Emails to people under the platform's email rule (README "Emails to people"; Email settings at `/email`, `public/email.{html,js}`); routes Yondr Ops calls; tool settings; names from the people directory (read-only KV) |
 | `src/staging.js`, `src/test-people.js` | The staging twin (test sign-in, reset, Outbox, test page, Ops simulator); fictional people |
 | `e2e/` | Playwright end-to-end tests against staging (`npm run e2e:staging`) |
 | `src/yondr-session.js` | **Unchanged copy** of `overyondr-website-v1/auth/src/session.js` (CI compares) |
@@ -56,7 +56,8 @@ Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`; changes to 
 - **Same data**: D1 `yondr-feedback` and KV `yondr-feedback-screenshots` hold live feedback. Schema changes must be
   additive and idempotent (nullable columns via `ADDED_COLUMNS`, `IF NOT EXISTS`); never drop, rename or rewrite.
   Locally use `--local` only; never run commands against the remote database without the owner's say-so.
-- **Sign-in on everything** except `/widget.js`, `/brand/*`, `/robots.txt` and preflights. Pages → 302 to
+- **Sign-in on everything** except `/widget.js`, `/brand/*`, `/robots.txt`, preflights and the signed one-click
+  `/unsubscribe?t=` (email rule; the HMAC token only turns one optional email kind off for the person it names). Pages → 302 to
   `loginUrl(request)`, API → 401 JSON. No Cloudflare Access fallback. `workers_dev` and `preview_urls` stay `false`.
 - **Keep `src/yondr-session.js` byte-identical** to `overyondr-website-v1/auth/src/session.js`. When that file
   changes, update this copy in a PR of its own.
@@ -75,8 +76,9 @@ Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`; changes to 
   deploy live. Staging-only code stays behind `STAGING = "1"` (`src/staging.js`); `scripts/check-staging.mjs` guards the
   config. Never `OPS_INGEST_TOKEN` or `RESEND_API_KEY` on staging; never real people or feedback in staging.
 - **Ops ↔ feedback**: closing/reopening/deleting is reported to Ops (`src/ops.js`); Ops changes items only through
-  `POST /api/ops/*` (`src/opsync.js`, token + CSRF), never back-reported. Emails to authors: `src/notify.js` (one per
-  item per hour, per-person opt-out).
+  `POST /api/ops/*` (`src/opsync.js`, token + CSRF), never back-reported. Emails: `src/notify.js`, the platform's email rule (handbook 06
+  "Emails to people"): asks right away and not switchable, mentions after 10 minutes (opt-out), everything else in the
+  app plus an optional roundup; each person chooses (Email settings in the widget and at `/email`); one per item per person per hour; tests in `test/email-rule.test.js`.
 - Keep the Worker bundle well under 3 MB (`npm run deploy:dry` prints it; `public/` is capped at 1 MB at build).
 - **Docs move with code**: a change to the embed contract, JS API, data model or admin updates README.md (it is the
   help for teams embedding the tool) in the same PR.

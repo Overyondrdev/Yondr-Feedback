@@ -1,5 +1,5 @@
 // Owner decisions on staging, through the real UI (fictional items; staging's stand-in plays Yondr Ops):
-//   Ada (owner) sees the four actions on each item → Deny (kind email in the Outbox) → Later with a reminder date (no
+//   Ada (owner) sees the four actions on each item → Deny (the reason as a reply; no email: news, not an ask) → Later with a reminder date (no
 //   email, out of the Open list, under the Later filter) → Reject as a duplicate → Implement a vague item: the questions
 //   appear in the admin, she answers, it is Implementing → the Ops simulator moves it to "Ready for your approval" and
 //   live → Done. "Still valid?": Check now on an item that was already fixed → Already fixed, the author thanked.
@@ -52,7 +52,7 @@ test('admins see no decision buttons and the API refuses them (403)', async ({ b
   await page.context().close();
 });
 
-test('the owner sees the four actions; Deny tells the author kindly', async ({ browser }) => {
+test('the owner sees the four actions; Deny tells the author kindly, in the app', async ({ browser }) => {
   const page = await pageAs(browser, P.owner);
   await page.goto('/admin#inbox');
   const row = page.locator('.itw', { has: page.locator(`button.it[data-id="${ids.deny}"]`) });
@@ -64,9 +64,10 @@ test('the owner sees the four actions; Deny tells the author kindly', async ({ b
   await shot(page, '2-deny-panel');
   await page.locator('.panel').getByRole('button', { name: 'Deny', exact: true }).click();
   await expect(page.locator('.drawer .decided')).toContainText('Denied');
-  await expect.poll(async () => (await outbox()).filter((m) => m.subject === `About your feedback #${ids.deny}`).length, { timeout: 20_000 }).toBe(1);
-  const mail = (await outbox()).find((m) => m.subject === `About your feedback #${ids.deny}`);
-  expect(mail.text).toContain('one light theme for launch');
+  // The author reads it under My feedback; a decision asks nothing of them, so no email (the email rule).
+  const { comments } = await (await call(page, 'GET', `feedback/${ids.deny}`)).json();
+  expect(comments.some((c) => c.body.includes('one light theme for launch'))).toBe(true);
+  expect((await outbox()).some((m) => m.subject.includes(`#${ids.deny}`))).toBe(false);
   await page.context().close();
 });
 
@@ -141,7 +142,7 @@ test('Still valid? Check now → Already fixed, out of review, the author thanke
   await expect(page.locator('.drawer .validity')).toContainText('Fixed');
   await expect(page.locator('.drawer .validity')).toContainText('checked');
   await shot(page, '8-still-valid-fixed');
-  await expect.poll(async () => (await outbox()).filter((m) => m.subject === `Your feedback #${ids.fixed} was already fixed — thanks!`).length, { timeout: 20_000 }).toBe(1);
+  expect((await outbox()).some((m) => m.subject.includes(`#${ids.fixed}`))).toBe(false); // thanked in the app
   await page.keyboard.press('Escape');
   await page.getByRole('group', { name: 'Show' }).getByRole('button', { name: /^Already fixed/ }).click();
   await expect(page.locator(`button.it[data-id="${ids.fixed}"]`)).toBeVisible();

@@ -821,9 +821,11 @@
       h('div', { style: 'display:flex;gap:10px;align-items:flex-start' }, [vis, h('label', { for: 'set-visibility' }, [
         h('b', { text: 'Staff can see everyone’s feedback on a page' }),
         h('span', { class: 'meta', style: 'display:block', text: 'Off: people see only their own feedback (default). On: the widget’s “On this page” tab shows everyone’s feedback on the same page or item (names from the directory, never email addresses), and people can +1 instead of sending the same thing again.' + (isOwner ? '' : ' Only owners can change this.') })])]),
-      h('p', { class: 'meta', style: 'margin:14px 0 0', text: mode === 'resend' ? 'Emails to authors: on. Authors get an email when someone replies or changes the status (at most one per item an hour); each person can turn them off in the widget.'
-        : mode === 'outbox' ? 'Emails to authors: staging, so they go to the Outbox (/__staging/outbox), not to anyone’s inbox.'
-        : 'Emails to authors: off until the RESEND_API_KEY secret is set on this Worker (README “Emails to authors”).' }),
+      h('p', { class: 'meta', style: 'margin:14px 0 0', text: (mode === 'resend' ? 'Emails: on. '
+        : mode === 'outbox' ? 'Emails: staging, so they go to the Outbox (/__staging/outbox), not to anyone’s inbox. '
+        : 'Emails: off until the RESEND_API_KEY secret is set on this Worker (README “Emails to people”). ')
+        + 'The platform’s email rule: people are emailed only when asked to act (a question, a review, an assignment: right away, at most two reminders) or @mentioned (after 10 minutes, can be turned off); replies and status changes stay in the app, with optional roundups. Each person chooses how and how often in Email settings (asks can’t be turned off).' }),
+      h('p', { class: 'meta', style: 'margin:6px 0 0' }, [h('a', { href: '/email', text: 'Your Email settings' })]),
     ]);
   }
 
