@@ -113,18 +113,19 @@ test('never an email about your own action', async () => {
   assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM author_notices').get().n, 0, 'not even in the app');
 });
 
-test('an ask goes right away and can\'t be switched off; at most one email per item per person per hour; the same ask never twice', async () => {
+test('an ask goes right away, can\'t be switched off and is never held by the hourly limit; the same ask never twice', async () => {
   await setup();
   await call('me', { method: 'PATCH', body: { mentions: false, summary: null } });
   const { data } = await newItem();
   await ask(data.id);
   assert.equal(to(STAFF).length, 1, 'right away, whatever the settings');
+  // An update within the hour waits (the app, no summary chosen)…
+  await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'reviewing' } });
+  assert.equal(to(STAFF).length, 1);
+  // …but an ask is never held back by the hourly limit (handbook PR #148), even right after an email about the item.
   await ask(data.id, 'And the page?');
-  assert.equal(to(STAFF).length, 1, 'waits for the hour');
-  await flushNotices(env, { nowMs: Date.now() + WINDOW_MS - 60_000 });
-  assert.equal(to(STAFF).length, 1, 'still within the hour');
-  await flushNotices(env, { nowMs: Date.now() + WINDOW_MS + 60_000 });
-  assert.equal(to(STAFF).length, 2);
+  assert.equal(to(STAFF).length, 2, 'the second ask goes right away');
+  assert.match(to(STAFF)[1].text, /And the page\?/);
   // Another item is another email.
   const b = await newItem();
   await ask(b.data.id);
@@ -138,6 +139,13 @@ test('an ask goes right away and can\'t be switched off; at most one email per i
   await assign(OTHER);
   await flushNotices(env, { nowMs: Date.now() + 3 * WINDOW_MS });
   assert.equal(to(OTHER).length - before, 1);
+  // A mention is not an ask: on an item that emailed Dee within the hour, it waits for the hour.
+  const t0 = Date.now(); // the assignment email just went out
+  await mention(data.id, OTHER, ADMIN);
+  await flushNotices(env, { nowMs: t0 + 11 * 60_000 });
+  assert.equal(to(OTHER).length - before, 1, 'the mention waits for the hour');
+  await flushNotices(env, { nowMs: t0 + WINDOW_MS + 60_000 });
+  assert.equal(to(OTHER).length - before, 2);
   assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM email_asks WHERE kind = 'assigned'").get().n, 1);
 });
 

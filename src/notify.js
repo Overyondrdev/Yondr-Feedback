@@ -10,8 +10,8 @@
 //   Everything     status changes and replies to an item's author, overdue notes: in the app only (the widget's
 //   else           My feedback, the Dev Portal home), plus an optional daily summary (off by default, at a time the
 //                  person picks; working days 8:00–18:00 Eastern; an empty summary is never sent).
-//   Limits         never about your own action; at most one email per item per person per hour (later news waits for
-//                  the next email or the summary); the same ask never twice (table email_asks); reminders only for
+//   Limits         never about your own action; at most one email per item per person per hour for mentions and
+//                  updates (asks are never held back by it; what waited rides along with the ask); the same ask never twice (table email_asks); reminders only for
 //                  asks, at most two (after 2 and 5 working days, 8:00–18:00 Eastern), then the ask shows as overdue
 //                  and the person who asked gets one note in the app.
 //   Every email    a subject naming the item and what is needed, one button, a plain-text part, "You're getting
@@ -591,9 +591,9 @@ export async function flushNotices(env, { nowMs = Date.now(), maxEmails = 20 } =
       if (p.mentions && mentions.length) pool.set(recipient, [...(pool.get(recipient) || []), ...mentions]);
       continue;
     }
-    // An ask goes right away, with whatever else waited for this item; unless this item already emailed this person
-    // within the hour: then it all waits for the next email.
-    if (out.sent >= maxEmails || (await emailedWithin(db, list[0].feedback_id, recipient, nowMs))) { out.waiting += list.length; continue; }
+    // An ask goes right away, with whatever else waited for this item; never held back by the hourly limit (handbook
+    // PR #148: only mentions and updates wait for it).
+    if (out.sent >= maxEmails) { out.waiting += list.length; continue; }
     await sendGroups(recipient, [...asks, ...others, ...(p.mentions ? mentions : [])], 'ask', (g, o) => composeEmail(g[0].item, g[0].notices, o));
   }
   for (const [recipient, list] of pool) {

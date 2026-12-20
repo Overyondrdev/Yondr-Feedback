@@ -594,7 +594,9 @@ email has to need the person; everything else stays in the app. All emails come 
 | **Everything else** | Replies and **status changes** for an item's author (In review, Done, Denied, Closed, Already fixed, a verified auto-fix, Won't change with its reason), the overdue note for the person who asked | **In the app only**: the widget's My feedback (a dot shows new activity) and the Dev Portal home (*needs you*) | Optional **daily summary**, off by default, at a time the person picks (8:00–17:00 Eastern) |
 
 **Limits.** Never an email about your own action (not even an app note). At most **one email per item per person per
-hour**: later news for that item waits for its next email (an ask email carries whatever else waited for that item).
+hour** for mentions and updates: they wait for the item's next email. **Asks are never held back by it** (handbook PR
+#148): a question, an assignment or a review request goes right away even if that item emailed the person in the last
+hour, and whatever was waiting for that item rides along.
 The same ask is never sent twice (table `email_asks`, unique per ask and person: re-adding a reviewer or re-assigning to
 the same person sends nothing new). **Reminders only for asks, at most two**: after **2** and **5 working days**
 (Monday–Friday, America/New_York); a review's **"due soon"** reminder (the day before its due date) counts as one of the

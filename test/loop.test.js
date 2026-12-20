@@ -117,7 +117,7 @@ test('shortName and settings validation', () => {
 });
 
 // ------------------------------------------------------------------ emails to authors
-test('a status change and a reply stay in the app; a question emails the author right away; the next one waits for the hour', async () => {
+test('a status change and a reply stay in the app; a question emails the author right away, and so does the next one', async () => {
   await setup();
   const { data } = await newItem();
   await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'reviewing' } });
@@ -134,9 +134,7 @@ test('a status change and a reply stay in the app; a question emails the author 
   assert.deepEqual(mails[0].headers, { 'List-Unsubscribe': `<${BASE}/email>` }, 'an ask: the link opens the settings, no one-click');
   assert.doesNotMatch(mails[0].text, /Only us/, 'internal notes never go out');
   await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'And which page?', kind: 'question' } });
-  assert.equal(mails.length, 1, 'one email per item per hour: the second question waits');
-  const r = await flushNotices(env, { nowMs: Date.now() + WINDOW_MS + 1000 });
-  assert.equal(r.sent, 1);
+  assert.equal(mails.length, 2, 'an ask is never held back by the hourly limit');
   assert.match(mails[1].text, /which page/);
 });
 
@@ -279,12 +277,14 @@ test('"On this page": off by default; when on, others’ items with names (no em
   assert.equal((await call(`feedback/${data.id}`)).status, 404, 'details, screenshots and comments stay private');
 });
 
-test('an email being sent right now counts for the hour: a second flush waits', async () => {
+test('an email being sent right now counts for the hour: a mention waits for it', async () => {
   await setup();
   const { data } = await newItem();
   const now = new Date().toISOString();
-  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at, sent_at, outcome) VALUES (?, ?, 'status', '{\"from\":\"new\",\"to\":\"reviewing\"}', ?, ?, 'sending')").run(data.id, STAFF, now, now);
-  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, 'comment', '{\"body\":\"hi\",\"question\":true}', ?)").run(data.id, STAFF, now);
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  env.DB.sqlite.prepare("INSERT INTO mentions (feedback_id, email, by_email, created_at) VALUES (?, ?, ?, ?)").run(data.id, OTHER, ADMIN, old);
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at, sent_at, outcome) VALUES (?, ?, 'mention', '{\"body\":\"x\"}', ?, ?, 'sending')").run(data.id, OTHER, now, now);
+  env.DB.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, detail, created_at) VALUES (?, ?, 'mention', '{\"body\":\"hi\"}', ?)").run(data.id, OTHER, old);
   const r = await flushNotices(env);
   assert.equal(r.sent, 0);
   assert.equal(r.waiting, 1);
