@@ -1,4 +1,5 @@
-// Email settings page (/email): the same choices as the widget's Email settings (src/notify.js, README "Emails to
+// Your profile (/email): who you are (photo, name, email, role; the admin's profile picture opens this page), then
+// Email settings: the same choices as the widget's Email settings (src/notify.js, README "Emails to
 // people"; handbook 06 "Email settings: each person chooses"). Three rows, each a choice; the roundup time, day and
 // "Only on working days" appear only when a roundup is picked. CSP-clean: no inline scripts or handlers.
 (function () {
@@ -27,8 +28,21 @@
   }
   function say(text, bad) { status.textContent = text; status.className = 'status' + (bad ? ' bad' : ''); }
   function hourLabel(t) { var h = parseInt(t, 10); return (h % 12 || 12) + ':00 ' + (h < 12 ? 'am' : 'pm'); }
+  var ROLE = { owner: 'Feedback owner', admin: 'Feedback admin' };
+  // The profile header: the Google photo (or initials) from the shared avatar kit, name, email and role.
+  function profile(me) {
+    var av = document.getElementById('pf-av');
+    if (window.YondrAvatar && !av.firstChild) {
+      av.appendChild(window.YondrAvatar.el(me.email, { name: me.name || '', size: 'lg' }));
+      window.YondrAvatar.load().catch(function () {});
+    }
+    document.getElementById('pf-h').textContent = me.name || 'Your profile';
+    document.getElementById('pf-who').textContent = [me.email, ROLE[me.role] || 'Yondr staff'].join(' · ');
+    document.getElementById('back').hidden = !me.isAdmin;
+  }
   var focusId = null;
   function render(me) {
+    profile(me);
     var s = me.email_settings;
     box.textContent = '';
     if (!me.emails_on) box.appendChild(el('p', { class: 'intro', text: 'Emails are off for this tool right now; your choices apply once they are on.' }));

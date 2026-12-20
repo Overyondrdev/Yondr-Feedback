@@ -395,7 +395,7 @@
         foot: [{ id: 'tour', label: 'Tour', icon: 'help', onClick: function () { shell.closeDrawer(); if (tour) tour.start(); } },
           { id: 'portals', label: 'All portals', icon: 'grid', href: 'https://overyondrdev.com/' },
           { id: 'signout', label: 'Sign out', icon: 'signout', href: 'https://auth.overyondrdev.com/logout?return=' + encodeURIComponent(location.origin + '/admin') }],
-        me: { email: S.me.email, name: S.me.name || name(S.me.email), role: 'Feedback admin' },
+        me: { email: S.me.email, name: S.me.name || name(S.me.email), role: 'Feedback admin', href: '/email' }, // your profile, with Email settings
         active: S.view,
         onSelect: function (it, e) {
           if (!it || !VIEWS.some(function (v) { return v[0] === it.id; })) return;
