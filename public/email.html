@@ -22,7 +22,7 @@
       .row b { color: var(--y-head); }
       .row p { grid-column: 1 / -1; margin: 0; color: var(--y-sub); font-size: 14px; }
       .row input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--y-accent); }
-      .row select { width: auto; min-width: 150px; }
+      .row select { width: auto; min-width: 150px; max-width: 100%; }
       .lock { font-size: 13px; color: var(--y-sub); }
       .status { min-height: 1.5em; margin-top: 14px; font-size: 14px; color: var(--y-ok); }
       .status.bad { color: var(--y-bad); }
@@ -32,7 +32,7 @@
   <body>
     <main>
       <header><img src="/brand/yondr-dark-green.svg" alt="Yondr" width="90" /><h1>Email settings</h1></header>
-      <p class="intro">The feedback tool emails you only when it needs you. Everything else waits in the app (My feedback in the feedback panel, and the Dev Portal home).</p>
+      <p class="intro">Choose how and how often the feedback tool emails you. Anything not emailed waits in the app (My feedback in the feedback panel, and the Dev Portal home). Subscribe by turning a kind on; every email has a link back here.</p>
       <section class="y-card y-card--pad" aria-labelledby="em-h">
         <h2 id="em-h" class="y-vh">Your emails</h2>
         <div id="settings" aria-live="polite"><p class="intro">Loading…</p></div>

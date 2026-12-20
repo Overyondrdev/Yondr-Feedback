@@ -186,7 +186,7 @@ test('daily summary: off by default; one email at the chosen time on a working d
   // Off by default: replies go to the app only.
   await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply zero' } });
   assert.equal(env.DB.sqlite.prepare("SELECT outcome FROM author_notices WHERE recipient = ?").get(VIEWER).outcome, 'bell');
-  assert.equal((await call('me', { method: 'PATCH', as: VIEWER, body: { digest: true } })).data.email_settings.summary, '09:00');
+  assert.equal((await call('me', { method: 'PATCH', as: VIEWER, body: { digest: true } })).data.email_settings.summary, '09:00', 'the older digest = a daily roundup at 9:00');
   await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply one' } });
   await call(`feedback/${b.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply two' } });
   const mailsTo = () => sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER);
@@ -197,7 +197,7 @@ test('daily summary: off by default; one email at the chosen time on a working d
   await flushNotices(env, { nowMs: at9 });
   assert.equal(mailsTo().length, 1, 'one summary');
   const m = mailsTo()[0].body;
-  assert.match(m.subject, /^Your daily feedback summary: 2 updates on 2 items/);
+  assert.match(m.subject, /^Your daily feedback roundup: 2 updates on 2 items/);
   assert.match(m.text, /Reply one[\s\S]*Reply two/);
   assert.doesNotMatch(m.text, /Reply zero/, 'what was already in the app before the summary was chosen');
   assert.match(m.headers['List-Unsubscribe'], /^<https:\/\/feedback\.overyondrdev\.com\/unsubscribe\?t=/);

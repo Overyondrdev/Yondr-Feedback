@@ -17,7 +17,7 @@
 //   flush that already runs on every API request and Yondr Ops' 5-minute call; no new cron).
 import { avatarOf, CLOSED, REVIEW_LABEL, validVersion } from './review.js';
 import { namesFor } from './people.js';
-import { composeReminder, eastern, inWorkingHours, assetInfo, listHeaders, requestReview, sendEmail, settingsUrl } from './notify.js';
+import { ASK_SLOTS, composeReminder, eastern, inWorkingHours, assetInfo, listHeaders, prefsFor, requestReview, sendEmail, settingsUrl } from './notify.js';
 
 export const DECISIONS = ['pending', 'approved', 'changes_requested'];
 export const DECISION_LABEL = { pending: 'Pending', approved: 'Approved', changes_requested: 'Changes requested' };
@@ -201,6 +201,7 @@ export async function remindDue(env, nowMs = Date.now()) {
   for (const x of results || []) {
     const ask = await env.DB.prepare("SELECT id, reminders, reminded_at, asker FROM email_asks WHERE ref = ? AND recipient = ?").bind(`review:${x.round_id}`, x.email).first().catch(() => null);
     if (ask && (ask.reminders >= 2 || (ask.reminded_at && eastern(Date.parse(ask.reminded_at)).date === day))) continue;
+    if ((await prefsFor(env.DB, x.email)).asks === 'twice' && !ASK_SLOTS.includes(eastern(nowMs).hour)) continue; // with the 9:00 / 14:00 email
     const claim = await env.DB.prepare('UPDATE round_reviewers SET reminded_at = ? WHERE id = ? AND reminded_at IS NULL').bind(new Date(nowMs).toISOString(), x.id).run();
     if (!claim.meta || claim.meta.changes !== 1) continue;
     if (ask) await env.DB.prepare('UPDATE email_asks SET reminders = reminders + 1, reminded_at = ? WHERE id = ?').bind(new Date(nowMs).toISOString(), ask.id).run();

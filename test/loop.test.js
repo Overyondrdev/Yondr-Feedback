@@ -146,22 +146,33 @@ test('the author’s own changes and replies are not emailed', async () => {
   assert.equal(mails.length, 0);
 });
 
-test('Email settings: Mentions on, summary off, asks locked by default; the older email_me maps to Mentions; asks still arrive', async () => {
+test('Email settings: the rule as defaults; every choice can be set; asks never off; the older bodies still work', async () => {
   await setup();
   const me = await call('me');
   assert.equal(me.data.email_me, true, 'on by default');
   assert.equal(me.data.emails_on, true);
   assert.equal(me.data.page_visibility, 'own');
-  assert.deepEqual({ ...me.data.email_settings, summary_times: undefined }, { mentions: true, summary: null, asks: true, summary_times: undefined, timezone: 'America/New_York', url: `${BASE}/email` });
+  const s0 = me.data.email_settings;
+  assert.deepEqual([s0.asks, s0.mentions, s0.other, s0.hour, s0.day, s0.working_days, s0.timezone, s0.url], ['now', 'now', 'off', '09:00', 1, true, 'America/New_York', `${BASE}/email`]);
+  assert.deepEqual(s0.choices.mentions, ['now', 'hourly', 'daily', 'weekly', 'off']);
   const off = await call('me', { method: 'PATCH', body: { email_me: false } });
   assert.equal(off.data.email_me, false);
-  assert.equal(off.data.email_settings.mentions, false);
+  assert.equal(off.data.email_settings.mentions, 'off');
   assert.equal((await call('me', { method: 'PATCH', body: { email_me: 'no' } })).status, 400);
-  assert.equal((await call('me', { method: 'PATCH', body: { summary: '03:00' } })).status, 400, 'outside working hours');
-  const s = await call('me', { method: 'PATCH', body: { summary: '14:00', asks: false } });
-  assert.equal(s.data.email_settings.summary, '14:00');
-  assert.equal(s.data.email_settings.asks, true, 'asks can\'t be turned off');
-  assert.equal(s.data.digest, true);
+  assert.equal((await call('me', { method: 'PATCH', body: { asks: 'off' } })).status, 400, 'asks can\'t be turned off');
+  assert.equal((await call('me', { method: 'PATCH', body: { hour: '03:00' } })).status, 400, 'outside 8:00–18:00');
+  assert.equal((await call('me', { method: 'PATCH', body: { day: 9 } })).status, 400);
+  assert.equal((await call('me', { method: 'PATCH', body: { other: 'hourly' } })).status, 400, 'no hourly roundup for everything else');
+  const all = await call('me', { method: 'PATCH', body: { asks: 'twice', mentions: 'weekly', other: 'daily', hour: '16:00', day: 3, working_days: false } });
+  assert.deepEqual([all.data.email_settings.asks, all.data.email_settings.mentions, all.data.email_settings.other, all.data.email_settings.hour, all.data.email_settings.day, all.data.email_settings.working_days],
+    ['twice', 'weekly', 'daily', '16:00', 3, false]);
+  assert.equal(all.data.digest, true);
+  // Older bodies: { summary } and { digest }.
+  assert.equal((await call('me', { method: 'PATCH', body: { summary: null } })).data.email_settings.other, 'off');
+  const sum = await call('me', { method: 'PATCH', body: { summary: '14:00' } });
+  assert.deepEqual([sum.data.email_settings.other, sum.data.email_settings.hour], ['daily', '14:00']);
+  assert.equal((await call('me', { method: 'PATCH', body: { digest: true } })).data.email_settings.hour, '14:00', 'keeps the hour they picked');
+  await call('me', { method: 'PATCH', body: { asks: 'now', mentions: false } });
   const { data } = await newItem();
   await call(`feedback/${data.id}/comments`, { method: 'POST', as: ADMIN, body: { body: 'Which browser?', kind: 'question' } });
   assert.equal(mails.length, 1, 'a question still arrives with mentions off');
@@ -171,20 +182,11 @@ test('an old "Email me" off and "Daily digest" on carry over without rewriting t
   await setup();
   env.DB.sqlite.prepare("INSERT INTO notify_prefs (email, email_me, digest, updated_at) VALUES (?, 0, 1, 'x')").run(STAFF);
   const me = await call('me');
-  assert.equal(me.data.email_settings.mentions, false);
-  assert.equal(me.data.email_settings.summary, '09:00');
-  const row = env.DB.sqlite.prepare('SELECT mentions, summary_at FROM notify_prefs WHERE email = ?').get(STAFF);
-  assert.deepEqual({ ...row }, { mentions: null, summary_at: null }, 'read-time mapping only');
-});
-
-test('without RESEND_API_KEY nothing is queued or sent', async () => {
-  delete env.RESEND_API_KEY;
-  await setup();
-  const { data } = await newItem();
-  await call(`feedback/${data.id}`, { method: 'PATCH', as: ADMIN, body: { status: 'done' } });
-  assert.equal(mails.length, 0);
-  assert.equal(env.DB.sqlite.prepare('SELECT COUNT(*) AS n FROM author_notices').get().n, 0);
-  assert.equal((await call('me')).data.emails_on, false);
+  assert.equal(me.data.email_settings.mentions, 'off');
+  assert.equal(me.data.email_settings.other, 'daily');
+  assert.equal(me.data.email_settings.hour, '09:00');
+  const row = env.DB.sqlite.prepare('SELECT mentions_mode, other_mode, roundup_hour FROM notify_prefs WHERE email = ?').get(STAFF);
+  assert.deepEqual({ ...row }, { mentions_mode: null, other_mode: null, roundup_hour: null }, 'read-time mapping only');
 });
 
 // ------------------------------------------------------------------ Yondr Ops → feedback

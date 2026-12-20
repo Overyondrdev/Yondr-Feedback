@@ -10,7 +10,7 @@ import { sleep } from './resilience.js';
 // stored version decides whether an isolate runs the DDL. It only ever goes up (a rollback never lowers it).
 import { TOUR_TABLE } from './tour.js';
 
-export const SCHEMA_VERSION = 3; // 2: tour_progress (13 Dec 2026); 3: the email rule (email_asks, notify_prefs columns; 20 Dec 2026)
+export const SCHEMA_VERSION = 4; // 2: tour_progress (13 Dec 2026); 3: the email rule (email_asks, notify_prefs columns); 4: each person's email choices (20 Dec 2026)
 
 export const SCHEMA = [
   // One row per key; schema_version = the SCHEMA_VERSION last applied in full.
@@ -298,14 +298,25 @@ export const ADDED_COLUMNS = [
   // (digest = 1), sent at most once a day (digest_sent_at).
   ['notify_prefs', 'digest', 'INTEGER'],
   ['notify_prefs', 'digest_sent_at', 'TEXT'],
-  // The email rule (20 Dec 2026, src/notify.js prefsFor): the Email settings panel.
-  //   mentions         1 / 0; NULL = not chosen yet: follows the older email_me (on unless it was turned off)
-  //   summary_at       the daily summary's time, 'HH:MM' Eastern, or '' = off; NULL = not chosen yet: follows the
-  //                    older digest (digest = 1 → 09:00, else off)
-  //   summary_sent_on  the Eastern date (YYYY-MM-DD) of the last daily summary
-  ['notify_prefs', 'mentions', 'INTEGER'],
-  ['notify_prefs', 'summary_at', 'TEXT'],
+  // The email rule and each person's choices (20 Dec 2026, src/notify.js prefsFrom; handbook 06 "Email settings: each
+  // person chooses"). NULL = not chosen yet: the default, or what the older email_me / digest said.
+  //   asks_mode        now | twice (9:00 and 14:00 Eastern, working days)
+  //   mentions_mode    now | hourly | daily | weekly | off   (NULL: email_me = 0 → off, else now)
+  //   other_mode       off | daily | weekly                 (NULL: digest = 1 → daily, else off)
+  //   roundup_hour     'HH:00' Eastern, 08:00–18:00 (default 09:00); roundup_day 0–6 (default 1, Monday);
+  //   working_days     1 / 0 (default 1)
+  //   summary_sent_on, weekly_sent_on  the Eastern date of the last daily / weekly roundup
+  //   mentions_sent_at the last hourly mention roundup; asks_slot the last twice-a-day slot sent ('YYYY-MM-DD HH')
+  ['notify_prefs', 'asks_mode', 'TEXT'],
+  ['notify_prefs', 'mentions_mode', 'TEXT'],
+  ['notify_prefs', 'other_mode', 'TEXT'],
+  ['notify_prefs', 'roundup_hour', 'TEXT'],
+  ['notify_prefs', 'roundup_day', 'INTEGER'],
+  ['notify_prefs', 'working_days', 'INTEGER'],
   ['notify_prefs', 'summary_sent_on', 'TEXT'],
+  ['notify_prefs', 'weekly_sent_on', 'TEXT'],
+  ['notify_prefs', 'mentions_sent_at', 'TEXT'],
+  ['notify_prefs', 'asks_slot', 'TEXT'],
 ];
 
 // Run after the columns exist.

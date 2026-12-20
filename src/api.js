@@ -6,7 +6,7 @@ import { ensureSchemaSoft } from './schema.js';
 import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
-import { digestMe, emailMode, prefsFor, maybeFlush, queueNotice, setDigest, setPrefs, settingsUrl, SUMMARY_TIMES, TZ } from './notify.js';
+import { ASK_MODES, cleanPrefs, digestMe, emailMode, MENTION_MODES, OTHER_MODES, prefsFor, maybeFlush, queueNotice, ROUNDUP_HOURS, setDigest, setPrefs, settingsUrl, TZ } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
@@ -703,27 +703,32 @@ async function annotationCounts(url, env, user, isAdmin, request) {
   return json({ scope: 'all', counts: Object.fromEntries(results.map((r) => [r.asset, { total: r.total, open: r.open || 0 }])) });
 }
 
-// GET/PATCH me: who is signed in and their Email settings (the email rule, src/notify.js). PATCH { mentions?: boolean,
-// summary?: 'HH:MM' | null }; the older { email_me } (now Mentions) and { digest } (a daily summary at 9:00) still work.
+// GET/PATCH me: who is signed in and their Email settings (handbook 06 "Email settings: each person chooses";
+// src/notify.js). PATCH { asks?: now | twice, mentions?: now | hourly | daily | weekly | off, other?: off | daily |
+// weekly, hour?: 'HH:00', day?: 0–6, working_days?: boolean }. Older bodies still work: { email_me } (Mentioned now/off),
+// { digest } (Everything else daily/off), { summary: 'HH:MM' | null } (Everything else daily at that hour / off).
 async function me(req, env, user, role) {
   if (req.method === 'PATCH') {
     const b = await req.json().catch(() => ({}));
-    const change = {};
-    if (typeof b.mentions === 'boolean') change.mentions = b.mentions;
-    else if (typeof b.email_me === 'boolean') change.mentions = b.email_me;
-    if ('summary' in b) {
-      if (b.summary !== null && b.summary !== '' && !SUMMARY_TIMES.includes(b.summary)) return err(400, `summary must be null (off) or one of: ${SUMMARY_TIMES.join(', ')}.`);
-      change.summary = b.summary || null;
+    const body = { ...b };
+    if (typeof b.email_me === 'boolean' && !('mentions' in b)) body.mentions = b.email_me;
+    if ('summary' in b && !('other' in b)) {
+      if (b.summary === null || b.summary === '') body.other = 'off';
+      else { body.other = 'daily'; body.hour = b.summary; }
     }
-    if (!('mentions' in change) && !('summary' in change) && typeof b.digest !== 'boolean') return err(400, 'Send { mentions: true | false } or { summary: "09:00" | null }.');
+    delete body.email_me; delete body.summary; delete body.digest;
+    const { change, error } = cleanPrefs(body);
+    if (error) return err(400, error);
+    if (!Object.keys(change).length && typeof b.digest !== 'boolean') return err(400, 'Send one of: asks, mentions, other, hour, day, working_days.');
     if (Object.keys(change).length) await setPrefs(env.DB, user.email, change);
-    if (!('summary' in change) && typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
+    if (!('other' in body) && typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
   } else if (req.method !== 'GET') return err(405, 'Method not allowed');
   // In parallel: the settings and this person's email choices (one row, src/notify.js prefsFor).
   const [settings, prefs] = await Promise.all([getSettings(env.DB), prefsFor(env.DB, user.email)]);
   return json({ email: user.email, name: user.name || null, role, isAdmin: !!role,
     email_me: prefs.email_me, digest: prefs.digest, emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility,
-    email_settings: { mentions: prefs.mentions, summary: prefs.summary, asks: true, summary_times: SUMMARY_TIMES, timezone: TZ, url: settingsUrl(env) } });
+    email_settings: { asks: prefs.asks, mentions: prefs.mentions, other: prefs.other, hour: prefs.hour, day: prefs.day, working_days: prefs.working_days,
+      summary: prefs.summary, choices: { asks: ASK_MODES, mentions: MENTION_MODES, other: OTHER_MODES, hours: ROUNDUP_HOURS }, timezone: TZ, url: settingsUrl(env) } });
 }
 
 async function settingsRoute(req, env, user, role) {

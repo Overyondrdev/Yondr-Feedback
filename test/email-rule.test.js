@@ -8,8 +8,9 @@ import { resetNameCache } from '../src/people.js';
 import { hubSummary } from '../src/hub.js';
 import {
   classOf, composeMentions, eastern, flushNotices, inWorkingHours, linkToken, MENTION_DAILY_CAP, MENTION_DELAY_MS, prefsFrom, readToken, remindAsks,
-  WINDOW_MS, workingDaysSince,
+  WINDOW_MS, workingDaysSince, roundupDue, askSlot, cleanPrefs,
 } from '../src/notify.js';
+import { requestReview } from '../src/notify.js';
 import { fakeD1, fakeKV } from './helpers.js';
 
 const OWNER = 'ada.owner@overyondr.com';
@@ -80,11 +81,13 @@ test('classes: asks, mentions, everything else', () => {
   assert.equal(classOf('comment', {}), 'other');
   assert.equal(classOf('status'), 'other');
   assert.equal(classOf('overdue'), 'other');
-  assert.deepEqual(prefsFrom(null), { mentions: true, summary: null, asks: true, summary_sent_on: null }, 'mentions on, summary off by default');
-  assert.equal(prefsFrom({ email_me: 0 }).mentions, false, 'the older opt-out carries over');
-  assert.equal(prefsFrom({ email_me: 0, mentions: 1 }).mentions, true, 'a new choice wins');
+  const d = prefsFrom(null);
+  assert.deepEqual([d.asks, d.mentions, d.other, d.hour, d.day, d.working_days], ['now', 'now', 'off', '09:00', 1, true], 'the defaults are the rule');
+  assert.equal(prefsFrom({ email_me: 0 }).mentions, 'off', 'the older opt-out carries over');
+  assert.equal(prefsFrom({ email_me: 0, mentions_mode: 'hourly' }).mentions, 'hourly', 'a new choice wins');
+  assert.equal(prefsFrom({ digest: 1 }).other, 'daily');
   assert.equal(prefsFrom({ digest: 1 }).summary, '09:00');
-  assert.equal(prefsFrom({ digest: 1, summary_at: '' }).summary, null);
+  assert.equal(prefsFrom({ digest: 1, other_mode: 'off' }).other, 'off');
 });
 
 test('working days and hours: Eastern time, Monday to Friday, 8:00–18:00', () => {
@@ -262,12 +265,12 @@ test('one click: a signed link turns mentions off for that person only; GET only
   assert.equal(g.status, 200);
   assert.match(g.data, /Turn off mention emails/);
   assert.match(g.res.headers.get('content-security-policy'), /default-src 'none'/);
-  assert.equal((await call('me', { as: OTHER })).data.email_settings.mentions, true);
+  assert.equal((await call('me', { as: OTHER })).data.email_settings.mentions, 'now');
   // RFC 8058: POST List-Unsubscribe=One-Click.
   const p = await call(`/unsubscribe?t=${encodeURIComponent(t)}`, { as: null, method: 'POST', raw: true, body: 'List-Unsubscribe=One-Click', headers: { 'content-type': 'application/x-www-form-urlencoded' } });
   assert.equal(p.status, 200);
-  assert.equal((await call('me', { as: OTHER })).data.email_settings.mentions, false);
-  assert.equal((await call('me', { as: STAFF })).data.email_settings.mentions, true, 'nobody else');
+  assert.equal((await call('me', { as: OTHER })).data.email_settings.mentions, 'off');
+  assert.equal((await call('me', { as: STAFF })).data.email_settings.mentions, 'now', 'nobody else');
   // Altered: another person's address with this signature, another kind, a broken signature, another key.
   const [, kind, sig] = t.split('.');
   const forged = `${Buffer.from(STAFF).toString('base64url')}.${kind}.${sig}`;
@@ -277,6 +280,7 @@ test('one click: a signed link turns mentions off for that person only; GET only
   assert.equal(await readToken(env, t.slice(0, -2) + (t.endsWith('AA') ? 'BB' : 'AA')), null);
   assert.equal(await readToken({ ...env, RESEND_API_KEY: 're_other' }, t), null, 'a rotated key retires old links');
   assert.equal(await linkToken(env, OTHER, 'asks'), null, 'asks can\'t be turned off');
+  assert.equal((await call('/unsubscribe', { as: null })).res.headers.get('location'), `${BASE}/email`, 'no token: Email settings');
   assert.equal((await call('/unsubscribe?t=nope', { as: null })).status, 400);
 });
 
@@ -288,4 +292,139 @@ test('the Email settings page needs a sign-in; any signed-in person may open it'
   assert.equal(page.status, 200);
   assert.match(page.data, /Email settings/);
   assert.match(page.data, /\/email\.js\?v=/);
+});
+
+// ------------------------------------------------------------------ each person's choices (handbook 06 "Email settings: each person chooses")
+/** The next Monday at hour:00 Eastern after fromMs, plus days. */
+function mondayAt(hour, days = 0, fromMs = Date.now()) {
+  let ms = workingAt(hour, fromMs);
+  while (eastern(ms).weekday !== 1) ms = workingAt(hour, ms + 3_600_000);
+  return ms + days * 86_400_000;
+}
+const backdate = (ms) => env.DB.sqlite.prepare('UPDATE author_notices SET created_at = ? WHERE sent_at IS NULL').run(new Date(ms).toISOString());
+const setMe = (as, body) => call('me', { method: 'PATCH', as, body });
+
+test('pure: roundup timing (daily, weekly, working days) and the twice-a-day slots', () => {
+  const mon = mondayAt(9);
+  const p = prefsFrom({ other_mode: 'daily', roundup_hour: '09:00' });
+  assert.equal(roundupDue(p, 'daily', mon - 60_000), false, '8:59');
+  assert.equal(roundupDue(p, 'daily', mon), true);
+  assert.equal(roundupDue({ ...p, summary_sent_on: eastern(mon).date }, 'daily', mon + 3_600_000), false, 'once a day');
+  assert.equal(roundupDue(p, 'daily', mon - 2 * 86_400_000), false, 'Saturday, working days only');
+  assert.equal(roundupDue({ ...p, working_days: false }, 'daily', mon - 2 * 86_400_000), true, 'Saturday when working days are off');
+  const w = prefsFrom({ other_mode: 'weekly', roundup_hour: '10:00', roundup_day: 3 });
+  assert.equal(roundupDue(w, 'weekly', mon + 3_600_000), false, 'Monday');
+  assert.equal(roundupDue(w, 'weekly', mon + 2 * 86_400_000 + 3_600_000), true, 'Wednesday 10:00');
+  const sat = prefsFrom({ roundup_day: 6 });
+  assert.equal(roundupDue(sat, 'weekly', mon), true, 'a Saturday roundup moves to Monday on working days');
+  assert.equal(roundupDue({ ...sat, working_days: false }, 'weekly', mon - 2 * 86_400_000), true, '…and stays on Saturday without');
+  assert.equal(askSlot(mon - 3_600_000), null, '8:00');
+  assert.equal(askSlot(mon), `${eastern(mon).date} 09`);
+  assert.equal(askSlot(mon + 5 * 3_600_000), `${eastern(mon).date} 14`);
+  assert.equal(askSlot(mon - 2 * 86_400_000), null, 'Saturday');
+  assert.equal(cleanPrefs({ mentions: true }).change.mentions_mode, 'now');
+  assert.ok(cleanPrefs({ asks: 'off' }).error);
+});
+
+test('Mentioned: hourly roundup — one email an hour listing the mentions since the last', async () => {
+  await setup();
+  await setMe(OTHER, { mentions: 'hourly' });
+  const a = (await newItem()).data.id; const b = (await newItem()).data.id; const c = (await newItem()).data.id;
+  await mention(a); await mention(b);
+  const t = Date.now();
+  await flushNotices(env, { nowMs: t + MENTION_DELAY_MS + 1000 });
+  assert.equal(to(OTHER).length, 1, 'one email for both');
+  assert.match(to(OTHER)[0].subject, /^2 mentions for you|mentioned you/);
+  await mention(c);
+  await flushNotices(env, { nowMs: t + 30 * 60_000 });
+  assert.equal(to(OTHER).length, 1, 'not again within the hour');
+  await flushNotices(env, { nowMs: t + MENTION_DELAY_MS + WINDOW_MS + 2000 });
+  assert.equal(to(OTHER).length, 2);
+});
+
+test('Mentioned: daily and weekly roundups; Everything else daily; one email with both, one click turns both off', async () => {
+  await setup();
+  await setMe(OTHER, { mentions: 'daily', other: 'daily', hour: '10:00' });
+  const mine = (await newItem(OTHER)).data.id;
+  const a = (await newItem()).data.id;
+  await mention(a);
+  await call(`feedback/${mine}`, { method: 'PATCH', as: ADMIN, body: { status: 'reviewing' } });
+  const mon10 = mondayAt(10);
+  backdate(mon10 - 3_600_000);
+  await flushNotices(env, { nowMs: mon10 - 30 * 60_000 });
+  assert.equal(to(OTHER).length, 0, 'before 10:00: nothing, no separate mention email');
+  await flushNotices(env, { nowMs: mon10 + 60_000 });
+  assert.equal(to(OTHER).length, 1);
+  const m = to(OTHER)[0];
+  assert.match(m.subject, /^Your daily feedback roundup: 2 updates on 2 items/);
+  assert.match(m.text, /mentioned you/);
+  assert.match(m.text, /Status: New → In review/);
+  assert.match(m.text, /daily roundup at 10:00 am \(Eastern time, working days\)/);
+  const tok = /unsubscribe\?t=([\w.-]+)>/.exec(m.headers['List-Unsubscribe'])[1];
+  assert.match(tok, /\.roundup\./);
+  await call(`/unsubscribe?t=${tok}`, { as: null, method: 'POST', raw: true, body: 'List-Unsubscribe=One-Click' });
+  const s = (await call('me', { as: OTHER })).data.email_settings;
+  assert.deepEqual([s.mentions, s.other], ['off', 'off']);
+});
+
+test('Everything else weekly: on the chosen day and hour only; never empty', async () => {
+  await setup();
+  await setMe(STAFF, { other: 'weekly', day: 3, hour: '15:00' });
+  const id = (await newItem()).data.id;
+  await call(`feedback/${id}`, { method: 'PATCH', as: ADMIN, body: { status: 'reviewing' } });
+  const mon15 = mondayAt(15);
+  backdate(mon15 - 3_600_000);
+  await flushNotices(env, { nowMs: mon15 + 60_000 });
+  await flushNotices(env, { nowMs: mon15 + 86_400_000 + 60_000 });
+  assert.equal(to(STAFF).length, 0, 'Monday and Tuesday: nothing');
+  await flushNotices(env, { nowMs: mon15 + 2 * 86_400_000 + 60_000 });
+  assert.equal(to(STAFF).length, 1, 'Wednesday 15:00');
+  assert.match(to(STAFF)[0].subject, /^Your weekly feedback roundup/);
+  assert.match(to(STAFF)[0].text, /weekly roundup on Wednesday at 3:00 pm/);
+  assert.equal(to(STAFF)[0].headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  await flushNotices(env, { nowMs: mon15 + 9 * 86_400_000 + 60_000 });
+  assert.equal(to(STAFF).length, 1, 'next week, nothing new: no email');
+});
+
+test('Asked to act twice a day: asks wait for 9:00 / 14:00 Eastern on working days and come together; reminders only then', async () => {
+  await setup();
+  await setMe(STAFF, { asks: 'twice' });
+  const a = (await newItem()).data.id; const b = (await newItem()).data.id;
+  await ask(a); await ask(b, 'Which page?');
+  assert.equal(to(STAFF).length, 0, 'not right away');
+  const mon = mondayAt(9);
+  backdate(mon - 2 * 3_600_000);
+  await flushNotices(env, { nowMs: mon - 30 * 60_000 });
+  assert.equal(to(STAFF).length, 0, '8:30: waits');
+  await flushNotices(env, { nowMs: mon + 60_000 });
+  assert.equal(to(STAFF).length, 1, '9:00: one email with both');
+  assert.match(to(STAFF)[0].subject, /^2 things need you/);
+  assert.match(to(STAFF)[0].text, /Which browser\?[\s\S]*Which page\?/);
+  assert.match(to(STAFF)[0].text, /twice a day/);
+  await ask(a, 'And the device?');
+  backdate(mon + 3_600_000);
+  await flushNotices(env, { nowMs: mon + 2 * 3_600_000 });
+  assert.equal(to(STAFF).length, 1, '11:00: waits for 14:00');
+  await flushNotices(env, { nowMs: mon + 5 * 3_600_000 + 60_000 });
+  assert.equal(to(STAFF).length, 2, '14:00');
+  assert.match(to(STAFF)[1].subject, /^Please answer/);
+  // Reminders for this person only at the slots.
+  env.DB.sqlite.prepare('UPDATE email_asks SET asked_at = ?').run(new Date(mon - 7 * 86_400_000).toISOString());
+  env.DB.sqlite.prepare('UPDATE comments SET created_at = ?').run(new Date(mon - 7 * 86_400_000).toISOString());
+  assert.equal(await remindAsks(env, mon + 3_600_000), 0, '10:00: no reminder');
+  assert.ok((await remindAsks(env, mon + 5 * 3_600_000 + 120_000)) >= 1, '14:00: reminders');
+});
+
+test('a review request to someone on twice a day waits for the slot', async () => {
+  await setup();
+  await setMe(OTHER, { asks: 'twice' });
+  env.DB.sqlite.prepare("INSERT INTO review_rounds (id, project, asset, number, state, created_by, created_at) VALUES (5, 'assets', 'fly1', 2, 'in_review', ?, 'x')").run(ADMIN);
+  env.DB.sqlite.prepare("INSERT INTO round_reviewers (round_id, email, added_by, added_at) VALUES (5, ?, ?, 'x')").run(OTHER, ADMIN);
+  await requestReview(env, null, { id: 5, project: 'assets', asset: 'fly1', number: 2 }, [OTHER], ADMIN);
+  assert.equal(to(OTHER).length, 0);
+  const mon = mondayAt(9);
+  backdate(mon - 3_600_000);
+  await flushNotices(env, { nowMs: mon + 60_000 });
+  assert.equal(to(OTHER).length, 1);
+  assert.match(to(OTHER)[0].subject, /^Please review: fly1 \(round 2\)/);
 });

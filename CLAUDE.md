@@ -78,7 +78,7 @@ Keep `FORBIDDEN` identical in `autofix.yml` and `autofix-guard.yml`; changes to 
 - **Ops ↔ feedback**: closing/reopening/deleting is reported to Ops (`src/ops.js`); Ops changes items only through
   `POST /api/ops/*` (`src/opsync.js`, token + CSRF), never back-reported. Emails: `src/notify.js`, the platform's email rule (handbook 06
   "Emails to people"): asks right away and not switchable, mentions after 10 minutes (opt-out), everything else in the
-  app plus an optional daily summary; one per item per person per hour; tests in `test/email-rule.test.js`.
+  app plus an optional roundup; each person chooses (Email settings in the widget and at `/email`); one per item per person per hour; tests in `test/email-rule.test.js`.
 - Keep the Worker bundle well under 3 MB (`npm run deploy:dry` prints it; `public/` is capped at 1 MB at build).
 - **Docs move with code**: a change to the embed contract, JS API, data model or admin updates README.md (it is the
   help for teams embedding the tool) in the same PR.

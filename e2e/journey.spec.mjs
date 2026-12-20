@@ -4,7 +4,7 @@
 //   question → Cy gets one email (staging Outbox; the email rule) → Yondr Ops
 //   verifies a fix (simulated with the real code) → Done with the automatic comment → Ada (owner) turns on "Staff can
 //   see everyone's feedback on a page" → Dee sees Cy's item under "On this page" (a name, no email) and adds +1 →
-//   Cy changes Email settings (Mentions off, a daily summary; Asked to act stays locked).
+//   Cy changes Email settings (Mentioned off, a weekly roundup of everything else; Asked to act is never off).
 import { test, expect } from '@playwright/test';
 import { P, TEST_PAGE, call, opsEvent, outbox, pageAs } from './helpers.mjs';
 
@@ -142,34 +142,41 @@ test('owner setting: staff see everyone’s feedback on a page, with names only,
   await dee.context().close();
 });
 
-test('Email settings in the widget: Asked to act locked on, Mentions off, a daily summary; the /email page shows the same', async ({ browser }) => {
+test('Email settings in the widget: three choices, roundup time only when a roundup is picked; the /email page shows the same', async ({ browser }) => {
   const page = await pageAs(browser, P.staff);
   await page.goto(TEST_PAGE + '?project=requests');
   await page.getByRole('button', { name: 'Give feedback' }).first().click();
   const panel = page.getByRole('dialog', { name: 'Yondr feedback' });
   await panel.getByRole('tab', { name: /My feedback/ }).click();
   await expect(panel.getByRole('heading', { name: 'Email settings' })).toBeVisible();
-  const asks = panel.getByLabel(/Asked to act/);
-  await expect(asks).toBeChecked();
-  await expect(asks).toBeDisabled();
-  const box = panel.getByLabel(/^Mentions/);
-  await expect(box).toBeChecked();
-  await box.uncheck();
-  await expect(page.getByText('No more mention emails')).toBeVisible();
-  await panel.getByLabel(/Daily summary/).selectOption('16:00');
-  await expect(page.getByText('Daily summary on, working days')).toBeVisible();
+  await expect(panel.getByLabel(/Asked to act/)).toHaveValue('now');
+  await expect(panel.locator('#yfb-em-asks option')).toHaveCount(2); // never off
+  await expect(panel.getByLabel(/^Mentioned/)).toHaveValue('now');
+  await expect(panel.getByLabel(/^Everything else/)).toHaveValue('off');
+  await expect(panel.getByLabel(/Roundup time/)).toHaveCount(0);
+  await panel.getByLabel(/^Mentioned/).selectOption('off');
+  await expect(page.getByText('Email settings saved')).toBeVisible();
+  await panel.getByLabel(/^Everything else/).selectOption('weekly');
+  await expect(panel.getByLabel(/Roundup time/)).toBeVisible();
+  await panel.getByLabel(/Roundup time/).selectOption('16:00');
+  await expect(panel.getByLabel(/Weekly on/)).toHaveValue('1');
+  await panel.getByLabel(/Weekly on/).selectOption('3');
+  await expect(panel.getByLabel(/Only on working days/)).toBeChecked();
   const me = await (await call(page, 'GET', 'me')).json();
   expect(me.email_me).toBe(false);
-  expect(me.email_settings).toMatchObject({ mentions: false, summary: '16:00', asks: true });
+  expect(me.email_settings).toMatchObject({ asks: 'now', mentions: 'off', other: 'weekly', hour: '16:00', day: 3, working_days: true });
   await page.goto('/email');
   await expect(page.getByRole('heading', { name: 'Email settings' })).toBeVisible();
-  await expect(page.getByLabel(/Mentions/)).not.toBeChecked();
-  await expect(page.getByLabel(/Daily summary/)).toHaveValue('16:00');
-  await expect(page.getByLabel(/Asked to act/)).toBeDisabled();
+  await expect(page.getByLabel(/^Mentioned/)).toHaveValue('off');
+  await expect(page.getByLabel(/^Everything else/)).toHaveValue('weekly');
+  await expect(page.getByLabel(/Roundup time/)).toHaveValue('16:00');
+  await expect(page.getByLabel(/Weekly roundup on/)).toHaveValue('3');
   await page.setViewportSize({ width: 375, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= 375)).toBe(true);
-  await page.getByLabel(/Daily summary/).selectOption('');
-  await expect(page.getByText('Saved.')).toBeVisible();
+  await page.getByLabel(/^Everything else/).selectOption('off');
+  await expect(page.getByText('Saved. Changes apply to the next email.')).toBeVisible();
+  await expect(page.getByLabel(/Roundup time/)).toHaveCount(0);
+  await page.getByLabel(/^Mentioned/).selectOption('now');
   await page.context().close();
 });
 

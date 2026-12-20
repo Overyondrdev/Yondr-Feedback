@@ -824,7 +824,7 @@
       h('p', { class: 'meta', style: 'margin:14px 0 0', text: (mode === 'resend' ? 'Emails: on. '
         : mode === 'outbox' ? 'Emails: staging, so they go to the Outbox (/__staging/outbox), not to anyone’s inbox. '
         : 'Emails: off until the RESEND_API_KEY secret is set on this Worker (README “Emails to people”). ')
-        + 'The platform’s email rule: people are emailed only when asked to act (a question, a review, an assignment: right away, at most two reminders) or @mentioned (after 10 minutes, can be turned off); replies and status changes stay in the app, with an optional daily summary. At most one email per item an hour.' }),
+        + 'The platform’s email rule: people are emailed only when asked to act (a question, a review, an assignment: right away, at most two reminders) or @mentioned (after 10 minutes, can be turned off); replies and status changes stay in the app, with optional roundups. Each person chooses how and how often in Email settings (asks can’t be turned off).' }),
       h('p', { class: 'meta', style: 'margin:6px 0 0' }, [h('a', { href: '/email', text: 'Your Email settings' })]),
     ]);
   }

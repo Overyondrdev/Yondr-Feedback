@@ -358,7 +358,7 @@ A launcher tab (or the toolbar button) opens a panel in a Shadow DOM (no style l
   a public GitHub issue; see "Yondr Ops").
 - **My feedback**: the person's items on this page/item or everywhere, status, replies from the team, reply, withdraw
   while new. A dot shows new activity (this is where replies and status changes arrive: they are not emailed). At the
-  bottom, **Email settings** (Asked to act locked on, Mentions, Daily summary; shown when emails are on, see *Emails to
+  bottom, **Email settings** (Asked to act, Mentioned, Everything else, and the roundup time when a roundup is picked; shown when emails are on, see *Emails to
   people*). Automatic comments from Yondr Ops show as "Yondr Ops · Automatic".
 - **On this page** (only when an owner turns on *Staff can see everyone's feedback on a page*, see *Settings*):
   everyone's feedback on the same page (or the same asset): type, status, title, message, the author's name from the
@@ -591,7 +591,10 @@ email has to need the person; everything else stays in the app. All emails come 
 | --- | --- | --- | --- |
 | **Asked to act** | A **question** to an item's author ("Ask a question"; *"Please answer: a question about your feedback #n “…”"*); a comment **assigned** to someone (*"Please handle: a comment on <asset> assigned to you"*); a **named reviewer** added to a review round (*"Please review: <asset> (round n)"*); their reminders | Right away | No (shown locked in Email settings, with the reason) |
 | **Mentioned** | An **@mention** on a thread (asset review; *"<Name> mentioned you on <asset>"*) | After 10 minutes; three or more waiting become one email (*"3 mentions for you: …"*) | Yes (on by default) |
-| **Everything else** | Replies and **status changes** for an item's author (In review, Done, Denied, Closed, Already fixed, a verified auto-fix, Won't change with its reason), the overdue note for the person who asked | **In the app only**: the widget's My feedback (a dot shows new activity) and the Dev Portal home (*needs you*) | Optional **daily summary**, off by default, at a time the person picks (8:00–17:00 Eastern) |
+| **Everything else** | Replies and **status changes** for an item's author (In review, Done, Denied, Closed, Already fixed, a verified auto-fix, Won't change with its reason), the overdue note for the person who asked | **In the app only**: the widget's My feedback (a dot shows new activity) and the Dev Portal home (*needs you*) | Optional **daily or weekly roundup** (off by default) |
+
+Those are the **defaults**; each person changes them in **Email settings** (below; handbook 06 "Email settings: each
+person chooses", owner, 20 Dec 2026: *"not a one size fits all"*).
 
 **Limits.** Never an email about your own action (not even an app note). At most **one email per item per person per
 hour** for mentions and updates: they wait for the item's next email. **Asks are never held back by it** (handbook PR
@@ -601,42 +604,53 @@ The same ask is never sent twice (table `email_asks`, unique per ask and person:
 the same person sends nothing new). **Reminders only for asks, at most two**: after **2** and **5 working days**
 (Monday–Friday, America/New_York); a review's **"due soon"** reminder (the day before its due date) counts as one of the
 two. Two working days after the last reminder the ask is **overdue**: it shows as overdue on the Dev Portal home for
-both people, and the person who asked gets **one** note (in the app, or in their daily summary; never an email). At most
-**10 mention emails per person a day**; the rest wait for the daily summary (or stay in the app). Reminders and
-summaries go out only on **working days, 8:00–18:00 Eastern**; asks and mentions go out when they happen. An empty
-summary is never sent. Later, Implement (while it is being built) and reopening from Later are not news at all.
+both people, and the person who asked gets **one** note (in the app, or in their roundup; never an email). At most
+**10 mention emails per person a day** (right-away mentions); the rest wait for the person's roundup (or stay in the app).
+Reminders go out only on **working days, 8:00–18:00 Eastern**; asks and mentions go out when they happen (unless the
+person chose otherwise). A roundup is never sent empty. Later, Implement (while it is being built) and reopening from Later are not news at all.
 
 **Every email**: a subject that names the item and what is needed, one button to the item (the page, or the pinned
 comment with `?comment=<id>`), a plain-text part, *"You're getting this because …"*, a footer link to **Email settings**
-(`/email`), `List-Unsubscribe` and Reply-To the person who acted (when one person did). For mentions and the daily
-summary, `List-Unsubscribe` is a **one-click** link (`List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) that
-turns that kind off for that person; for asks it opens Email settings.
+(`/email`), `List-Unsubscribe` and Reply-To the person who acted (when one person did). For mentions and roundups,
+`List-Unsubscribe` is a **one-click** link (`List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) that
+sets that kind to Off for that person (a roundup with both mentions and everything else turns both off); for asks it
+opens Email settings.
 
 **Email settings** — in the widget's **My feedback** tab and on its own page, **https://feedback.overyondrdev.com/email**
-(any signed-in person; every email links there): *Asked to act* (always on, locked), *Mentions* (on/off), *Daily
-summary* (Off or 8:00 … 17:00 Eastern). `GET /api/me` → `email_settings: { mentions, summary, asks: true,
-summary_times, timezone, url }`; `PATCH /api/me { mentions?: boolean, summary?: 'HH:MM' | null }`. Older choices carry
-over without rewriting rows: **"Email me about my feedback" off** (`email_me = 0`) is now *Mentions off* (replies and
-status changes no longer email anyone), and the Asset Library's **"Daily digest"** (`digest = 1`) is a *daily summary at
-9:00*. The older `PATCH /api/me { email_me }` and `{ digest }` still work (they set Mentions and the summary), and
-`email_me`, `digest` and `digest_me` are still in the answers.
+(any signed-in person; every email links there). Three rows, each a choice (default first); the roundup fields appear
+only when a roundup is picked. **Subscribe** = turning a kind (or a roundup) on here.
+
+| Kind | Choices |
+| --- | --- |
+| **Asked to act** | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days: what waited comes together in one email; reminders come with those emails). Never off |
+| **Mentioned** | Email right away (after 10 minutes, bundled) · Hourly roundup (at most one mention email an hour, listing the mentions since the last) · Daily roundup · Weekly roundup · Off (the app only) |
+| **Everything else** | Off (the app only) · Daily roundup · Weekly roundup |
+| Roundups | **Roundup time** 8:00–18:00 Eastern (default 9:00), **Weekly on** a day (default Monday), **Only on working days** (default on; a weekend weekly roundup then comes on Monday). One email per person listing everything waiting for that roundup; never empty. A kind on a roundup gets no separate emails |
+
+`GET /api/me` → `email_settings: { asks, mentions, other, hour, day, working_days, summary, choices: { asks, mentions,
+other, hours }, timezone, url }`; `PATCH /api/me { asks?, mentions?, other?, hour?, day?, working_days? }` (400 for
+anything else, e.g. `asks: 'off'`). Older choices carry over without rewriting rows: **"Email me about my feedback"
+off** (`email_me = 0`) is *Mentioned: Off*, and the Asset Library's **"Daily digest"** (`digest = 1`) is *Everything
+else: Daily roundup at 9:00*. The older `PATCH /api/me { email_me }`, `{ digest }` and `{ summary: 'HH:MM' | null }`
+still work, and `email_me`, `digest` and `digest_me` are still in the answers.
 
 **One-click unsubscribe** — `/unsubscribe?t=<token>` is the one path besides the widget and brand files that needs **no
-sign-in** (mail apps call it without cookies). The token is `base64url(email).kind.HMAC-SHA-256` (kind `mentions` or
-`summary` only), with a key derived from the Worker's email secret (`RESEND_API_KEY`; on staging the staging-only
+sign-in** (mail apps call it without cookies). The token is `base64url(email).kind.HMAC-SHA-256` (kind `mentions`,
+`summary` (everything else) or `roundup` (both) only), with a key derived from the Worker's email secret (`RESEND_API_KEY`; on staging the staging-only
 `STAGING_TEST_PRIVATE_JWK`; an optional `EMAIL_LINK_SECRET` overrides both), so no new secret: rotating the key only
 retires older links ("open Email settings"). GET shows a button and changes nothing (link scanners); POST turns that
-one kind off for the person it names. A forged, altered or unknown token is a 400 that changes nothing.
+one kind off for the person it names. A forged, altered or unknown token is a 400 that changes nothing; `/unsubscribe`
+without a token redirects to Email settings.
 
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
   access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the Email
   settings are hidden in the widget; the admin's Settings card says "Emails: off".
-- What has to wait (the hour, a mention's 10 minutes, a summary's time, reminders) is sent by the next API request (at
+- What has to wait (the hour, a mention's 10 minutes, roundups, twice-a-day slots, reminders) is sent by the next API request (at
   most once a minute) and by Yondr Ops' 5-minute run (`POST /api/ops/notify`). This Worker has no cron of its own: the
   account's 5 cron slots are used.
-- `author_notices.outcome`: `sent`, `bell` (in the app only), `summary` (waiting for the person's daily summary; still
+- `author_notices.outcome`: `sent`, `bell` (in the app only), `summary` (waiting for the person's roundup; still
   `sent_at IS NULL`), `gone` (item deleted, mention or assignment removed), `failed` (not retried), `expired` (news
-  older than 3 days that never went out; 7 days for news waiting for a summary).
+  older than 3 days that never went out; 9 days for news waiting for a roundup).
 - On staging, emails go to the **Outbox** (`/__staging/outbox`, with their headers and Reply-To), never to an inbox.
   `POST /__staging/flush { minutes }` (CI key) sends what is waiting as if it were that many minutes later (the e2e
   tests use it for the 10-minute mention wait).
@@ -696,7 +710,7 @@ pinned by SHA, traces off, skipped until the secret exists): the journey (Cy sen
 type and a part and no screenshot → Ben triages it in the admin: filters, status, owner, reply → Cy sees it under My
 feedback with no email → Ben asks Cy a question and Cy gets one email in the Outbox (subject, why, settings link,
 Reply-To, List-Unsubscribe) → a simulated verified auto-fix makes it Done with the automatic comment → Ada turns on the
-visibility setting → Dee sees Cy's item by name and +1s it → Cy changes Email settings in the widget and on `/email`) and permissions
+visibility setting → Dee sees Cy's item by name and +1s it → Cy changes Email settings in the widget and on `/email`: Mentioned off, a weekly roundup) and permissions
 (signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session)
 the **pinned comments** (`e2e/pinned.spec.mjs`, on the test page's sample flyer, `?annotate=1`: Cy pins a comment
 at a spot → it is there after a reload → Dee can't see it → Ben asks a question in the pin's thread → Cy answers → Ada
@@ -728,7 +742,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `client_errors` | Browser errors: `project`, `page_path`, `message`, `source`, `count`, `first_seen`, `last_seen` (one row per project + page + message + source; no user) |
 | `client_error_hits`, `client_error_limits` | Short-lived counters for the 15-minute Ops window and the hourly rate limit (keyed on a SHA-256 of the email); rows older than a day are pruned |
 | `settings` | Tool settings (`page_visibility`), who changed them and when |
-| `notify_prefs` | Each person's Email settings: `mentions` (NULL = follows the older `email_me`), `summary_at` (`'HH:MM'` Eastern, `''` off; NULL = follows the older `digest`), `summary_sent_on`; no row = Mentions on, summary off (*Emails to people*) |
+| `notify_prefs` | Each person's Email settings: `asks_mode`, `mentions_mode` (NULL = follows the older `email_me`), `other_mode` (NULL = follows the older `digest`), `roundup_hour`, `roundup_day`, `working_days`; bookkeeping `summary_sent_on`, `weekly_sent_on`, `mentions_sent_at`, `asks_slot`; no row = the defaults (*Emails to people*) |
 | `author_notices` | News for one person about one item (`status` / `comment` (+ `question`) / `mention` / `assigned` / `overdue`), `sent_at` and `outcome` (`sent`, `bell`, `summary`, `off`, `gone`, `failed`, `expired`) |
 | `email_asks` (2026-12) | Every ask (`question` / `assigned` / `review`, `ref`, `recipient`, `asker`, `asked_at`), unique per ask and person; `reminders` (≤ 2), `reminded_at`, `overdue_at`, `done_at`. Never deleted |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
@@ -758,8 +772,8 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 
 | Method + path | Who | What |
 | --- | --- | --- |
-| `GET me` | anyone | `{ email, role, isAdmin, email_me, digest, emails_on, page_visibility, email_settings: { mentions, summary, asks: true, summary_times, timezone, url } }` |
-| `PATCH me` | anyone | `{ mentions?: boolean, summary?: 'HH:MM' \| null }`: Email settings (older `{ email_me }` = Mentions, `{ digest }` = summary at 9:00) |
+| `GET me` | anyone | `{ email, role, isAdmin, email_me, digest, emails_on, page_visibility, email_settings: { asks, mentions, other, hour, day, working_days, summary, choices, timezone, url } }` |
+| `PATCH me` | anyone | `{ asks?, mentions?, other?, hour?, day?, working_days? }`: Email settings (older `{ email_me }`, `{ digest }`, `{ summary }` still work) |
 | `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
 | `POST feedback/:id/reaction` | anyone who can see the item | `{ value: 1 \| -1 \| 0 }` → `{ id, reactions }` (*Asset review*) |
 | `GET reviews?project=&asset=`, `POST reviews`, `POST reviews/digest` | anyone / admins and the portal's admins and owners | An asset's review state and digest (*Asset review*) |
