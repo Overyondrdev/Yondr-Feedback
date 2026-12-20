@@ -580,6 +580,16 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
 .plus[aria-pressed=true]{background:var(--g);border-color:var(--g);color:var(--ow)}\
 .prefs{display:flex;align-items:flex-start;gap:8px;margin:14px 2px 0;font-size:12.5px;color:var(--muted)}\
 .prefs input{margin-top:2px;width:16px;height:16px;accent-color:var(--g)}\
+.emails{margin:18px 0 0;padding:12px 14px;border:1px solid var(--line);border-radius:var(--r);background:var(--ow)}\
+.emails h3{margin:0 0 4px;font-size:14px}\
+.emails .why{margin:0 0 8px;font-size:12px;color:var(--muted)}\
+.emails .prefs{margin:10px 0 0}\
+.emails .prefs label b{display:block;color:var(--ob);font-weight:700}\
+.emails .prefs input:disabled{opacity:.6}\
+.emails .sum{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:10px 0 0;font-size:12.5px;color:var(--muted)}\
+.emails .sum label{flex:1 1 180px}\
+.emails .sum label b{display:block;color:var(--ob);font-weight:700}\
+.emails .sum select{min-height:36px;width:auto;max-width:100%}\
 .empty h3{margin-bottom:8px}\
 .back{display:inline-flex;align-items:center;gap:4px;border:0;background:transparent;color:var(--g);font-weight:600;padding:0;margin-bottom:12px}\
 .detail .msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 12px;font-size:14.5px}\
@@ -1838,20 +1848,42 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
   function statusPill(s) { return el('span', { class: 'pill s-' + s, text: STATUS[s] || s }); }
   function typeName(t) { var x = TYPES.filter(function (y) { return y[0] === t; })[0]; return x ? x[1] : t; }
 
-  // "Email me about my feedback" (on by default): replies and status changes, at most one email per item an hour.
+  // Email settings (the email rule, README "Emails to people"): Asked to act (always on, locked), Mentions (on by
+  // default), Daily summary (off by default, a time in Eastern time). Everything else stays under My feedback.
   function emailPrefs() {
     var me = state.me;
     if (!me || typeof me.email_me !== 'boolean' || !me.emails_on) return null;
-    var box = el('input', { type: 'checkbox', id: 'yfb-email-me' });
-    box.checked = me.email_me;
-    box.addEventListener('change', function () {
-      box.disabled = true;
-      api('me', { method: 'PATCH', body: { email_me: box.checked } }).then(function (m) {
-        state.me = m; box.disabled = false;
-        toast(m.email_me ? 'We’ll email you about replies and status changes' : 'No more emails about your feedback');
-      }).catch(function (e) { box.checked = !box.checked; box.disabled = false; toast(e.message); });
+    var s = me.email_settings || { mentions: me.email_me, summary: null, summary_times: [] };
+    function save(body, ctl, done) {
+      ctl.disabled = true;
+      api('me', { method: 'PATCH', body: body }).then(function (m) {
+        state.me = m; ctl.disabled = false; toast(done(m));
+      }).catch(function (e) { ctl.disabled = false; toast(e.message); render(); });
+    }
+    var asks = el('input', { type: 'checkbox', id: 'yfb-em-asks', 'aria-describedby': 'yfb-em-asks-d' });
+    asks.checked = true; asks.disabled = true;
+    var men = el('input', { type: 'checkbox', id: 'yfb-em-mentions' });
+    men.checked = !!s.mentions;
+    men.addEventListener('change', function () {
+      save({ mentions: men.checked }, men, function (m) { return m.email_settings && m.email_settings.mentions ? 'Mention emails are on' : 'No more mention emails'; });
     });
-    return el('div', { class: 'prefs' }, [box, el('label', { for: 'yfb-email-me', text: 'Email me about my feedback (replies and status changes, at most one email per item an hour)' })]);
+    var sel = el('select', { id: 'yfb-em-summary', class: 'select' }, [el('option', { value: '', text: 'Off' })].concat((s.summary_times || []).map(function (t) {
+      var h = parseInt(t, 10);
+      return el('option', { value: t, text: (h % 12 || 12) + ':00 ' + (h < 12 ? 'am' : 'pm') + ' ET' });
+    })));
+    sel.value = s.summary || '';
+    sel.addEventListener('change', function () {
+      save({ summary: sel.value || null }, sel, function (m) { return m.email_settings && m.email_settings.summary ? 'Daily summary on, working days' : 'Daily summary off'; });
+    });
+    return el('section', { class: 'emails', 'aria-labelledby': 'yfb-em-h' }, [
+      el('h3', { id: 'yfb-em-h', text: 'Email settings' }),
+      el('p', { class: 'why', text: 'We email you only when we need you. Replies and status changes show here, under My feedback.' }),
+      el('div', { class: 'prefs' }, [asks, el('label', { for: 'yfb-em-asks' }, [el('b', { text: 'Asked to act (always on)' }),
+        el('span', { id: 'yfb-em-asks-d', text: 'A question for you, a review or a comment assigned to you. Can’t be turned off: someone is waiting.' })])]),
+      el('div', { class: 'prefs' }, [men, el('label', { for: 'yfb-em-mentions' }, [el('b', { text: 'Mentions' }),
+        el('span', { text: 'When someone @mentions you: after 10 minutes, three or more as one email.' })])]),
+      el('div', { class: 'sum' }, [el('label', { for: 'yfb-em-summary' }, [el('b', { text: 'Daily summary' }), el('span', { text: 'Everything else in one email, working days.' })]), sel]),
+    ]);
   }
 
   function renderMine() {

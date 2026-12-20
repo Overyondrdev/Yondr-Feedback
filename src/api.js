@@ -6,7 +6,7 @@ import { ensureSchemaSoft } from './schema.js';
 import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
-import { digestMe, emailMode, prefsFor, maybeFlush, queueNotice, setDigest, setEmailMe } from './notify.js';
+import { digestMe, emailMode, prefsFor, maybeFlush, queueNotice, setDigest, setPrefs, settingsUrl, SUMMARY_TIMES, TZ } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
 import { listClientErrors, recordClientErrors } from './client-errors.js';
@@ -392,7 +392,7 @@ async function addComment(id, req, env, user, isAdmin, ctx) {
   const c = await env.DB.prepare('INSERT INTO comments (feedback_id, author_email, body, internal, created_at, kind) VALUES (?, ?, ?, ?, ?, ?) RETURNING id').bind(id, user.email, body, internal, now(), kind).first();
   await env.DB.prepare('UPDATE feedback SET comment_count = comment_count + 1, updated_at = ? WHERE id = ?').bind(now(), id).run();
   await log(env.DB, id, user.email, internal ? 'noted' : kind ? 'asked' : 'commented', ['portal', 'mention', 'everyone', 'assignee'].includes(seen.via) ? { via: seen.via } : {});
-  await queueNotice(env, ctx, fb, user.email, 'comment', { body, internal: !!internal, question: !!kind });
+  await queueNotice(env, ctx, fb, user.email, 'comment', { body, internal: !!internal, question: !!kind, ref: c && c.id });
   // Asset review: @mentions in a reply (never in an internal note).
   const mentions = internal ? [] : cleanMentions(b.mentions, user.email, env.ALLOWED_EMAIL_DOMAINS);
   if (mentions.length) await soft('mentions', () => addMentions(env, ctx, fb, user.email, mentions, c && c.id, body));
@@ -625,7 +625,7 @@ async function assignComment(id, req, env, user, isAdmin, ctx) {
 // GET reviews?project=&asset=   the asset's review state (everyone) and, for those who see everything, the digest.
 // POST reviews { project, asset, state, summary?, version? }   admins, and the portal's admins and owners.
 // POST reviews/digest { project, asset }   the digest again, with an AI sentence (same people).
-async function reviews(req, env, user, isAdmin, sub, role = null) {
+async function reviews(req, env, user, isAdmin, sub, role = null, ctx = null) {
   const b = req.method === 'POST' ? await req.json().catch(() => ({})) : null;
   const u = new URL(req.url);
   const q = b ? new URLSearchParams({ project: String(b.project || ''), asset: String(b.asset || '') }) : u.searchParams;
@@ -668,7 +668,7 @@ async function reviews(req, env, user, isAdmin, sub, role = null) {
   if (current && current.state === 'published') return err(409, FROZEN);
   // The current round's due date, "Require these reviewers to approve" and its reviewers.
   if (sub === 'round') {
-    const p = await updateRound(env, user, s.project, asset, b, (list) => cleanMentions(list, null, env.ALLOWED_EMAIL_DOMAINS));
+    const p = await updateRound(env, user, s.project, asset, b, (list) => cleanMentions(list, null, env.ALLOWED_EMAIL_DOMAINS), ctx);
     if (p) return err(p[0], p[1]);
     return json({ ok: true });
   }
@@ -703,17 +703,27 @@ async function annotationCounts(url, env, user, isAdmin, request) {
   return json({ scope: 'all', counts: Object.fromEntries(results.map((r) => [r.asset, { total: r.total, open: r.open || 0 }])) });
 }
 
+// GET/PATCH me: who is signed in and their Email settings (the email rule, src/notify.js). PATCH { mentions?: boolean,
+// summary?: 'HH:MM' | null }; the older { email_me } (now Mentions) and { digest } (a daily summary at 9:00) still work.
 async function me(req, env, user, role) {
   if (req.method === 'PATCH') {
     const b = await req.json().catch(() => ({}));
-    if (typeof b.email_me !== 'boolean' && typeof b.digest !== 'boolean') return err(400, 'Send { email_me: true | false } or { digest: true | false }.');
-    if (typeof b.email_me === 'boolean') await setEmailMe(env.DB, user.email, b.email_me);
-    if (typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
+    const change = {};
+    if (typeof b.mentions === 'boolean') change.mentions = b.mentions;
+    else if (typeof b.email_me === 'boolean') change.mentions = b.email_me;
+    if ('summary' in b) {
+      if (b.summary !== null && b.summary !== '' && !SUMMARY_TIMES.includes(b.summary)) return err(400, `summary must be null (off) or one of: ${SUMMARY_TIMES.join(', ')}.`);
+      change.summary = b.summary || null;
+    }
+    if (!('mentions' in change) && !('summary' in change) && typeof b.digest !== 'boolean') return err(400, 'Send { mentions: true | false } or { summary: "09:00" | null }.');
+    if (Object.keys(change).length) await setPrefs(env.DB, user.email, change);
+    if (!('summary' in change) && typeof b.digest === 'boolean') await setDigest(env.DB, user.email, b.digest);
   } else if (req.method !== 'GET') return err(405, 'Method not allowed');
   // In parallel: the settings and this person's email choices (one row, src/notify.js prefsFor).
   const [settings, prefs] = await Promise.all([getSettings(env.DB), prefsFor(env.DB, user.email)]);
   return json({ email: user.email, name: user.name || null, role, isAdmin: !!role,
-    email_me: prefs.email_me, digest: prefs.digest, emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility });
+    email_me: prefs.email_me, digest: prefs.digest, emails_on: emailMode(env) !== 'off', page_visibility: settings.page_visibility,
+    email_settings: { mentions: prefs.mentions, summary: prefs.summary, asks: true, summary_times: SUMMARY_TIMES, timezone: TZ, url: settingsUrl(env) } });
 }
 
 async function settingsRoute(req, env, user, role) {
@@ -859,7 +869,7 @@ async function route(request, env, url, user, ctx, role, seg) {
   if (seg[0] === 'feedback' && seg[1] === 'page' && seg.length === 2 && m === 'GET') return pageFeedback(url, env, user);
   if (seg[0] === 'annotations' && seg.length === 1 && m === 'GET') return annotations(url, env, user, isAdmin, request, role);
   if (seg[0] === 'annotations' && seg[1] === 'counts' && seg.length === 2 && m === 'GET') return annotationCounts(url, env, user, isAdmin, request);
-  if (seg[0] === 'reviews' && seg.length <= 2) return reviews(request, env, user, isAdmin, seg[1] || null, role);
+  if (seg[0] === 'reviews' && seg.length <= 2) return reviews(request, env, user, isAdmin, seg[1] || null, role, ctx);
   if (seg[0] === 'feedback' && seg.length === 1) {
     if (m === 'GET') return listFeedback(url, env, user, isAdmin);
     if (m === 'POST') return createFeedback(request, env, user, ctx);

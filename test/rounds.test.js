@@ -7,7 +7,15 @@ import { resetSchemaCache } from '../src/schema.js';
 import { resetPortalCache } from '../src/portals.js';
 import { resetNameCache } from '../src/people.js';
 import { approvalProblem, cleanDue, inRound, remindDue, roundCounts } from '../src/rounds.js';
-import { composeDigest, flushNotices } from '../src/notify.js';
+import { composeDigest, eastern, flushNotices } from '../src/notify.js';
+
+/** The next working day at hour:00 Eastern from now (reminders and summaries only go out then). */
+function workingAt(hour, fromMs = Date.now()) {
+  let ms = fromMs - (fromMs % 900_000) + 900_000;
+  for (let i = 0; i < 2000; i++, ms += 900_000) { const e = eastern(ms); if (e.weekday >= 1 && e.weekday <= 5 && e.hour === hour && e.minute === 0) return ms; }
+  throw new Error('no working hour found');
+}
+const tick = () => new Promise((r) => setTimeout(r, 10));
 import { fakeD1, fakeKV } from './helpers.js';
 
 const OWNER = 'ada.owner@overyondr.com';      // owner of the feedback tool
@@ -171,39 +179,70 @@ test('pure rules: due dates, which round a comment belongs to, counts, the appro
   assert.equal(approvalProblem({ require_reviewers: 1 }, [{ decision: 'changes_requested' }], { state: 'approved' })[0], 409);
 });
 
-test('daily digest: one email a day with every comment\'s news, instead of one per comment', async () => {
+test('daily summary: off by default; one email at the chosen time on a working day, never empty; the older "digest" maps to 9:00', async () => {
   const a = await pin(VIEWER, 'First point');
   const b = await pin(VIEWER, 'Second point');
-  assert.equal((await call('me', { method: 'PATCH', as: VIEWER, body: { digest: true } })).data.digest, true);
   sent.length = 0;
+  // Off by default: replies go to the app only.
+  await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply zero' } });
+  assert.equal(env.DB.sqlite.prepare("SELECT outcome FROM author_notices WHERE recipient = ?").get(VIEWER).outcome, 'bell');
+  assert.equal((await call('me', { method: 'PATCH', as: VIEWER, body: { digest: true } })).data.email_settings.summary, '09:00');
   await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply one' } });
   await call(`feedback/${b.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply two' } });
-  await flushNotices(env);
-  assert.equal(sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER).length, 0, 'the digest gathers first');
-  await flushNotices(env, { nowMs: Date.now() + 7 * 3600_000 });
-  const mails = sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER);
-  assert.equal(mails.length, 1, 'one digest');
-  assert.match(mails[0].body.subject, /daily feedback digest: 2 updates on 2 comments/);
-  assert.match(mails[0].body.text, /Reply one[\s\S]*Reply two/);
-  // The next news waits for tomorrow.
+  const mailsTo = () => sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER);
+  const at8 = workingAt(8);
+  await flushNotices(env, { nowMs: at8 });
+  assert.equal(mailsTo().length, 0, 'before 9:00: waits');
+  const at9 = at8 + 3_600_000 + 60_000;
+  await flushNotices(env, { nowMs: at9 });
+  assert.equal(mailsTo().length, 1, 'one summary');
+  const m = mailsTo()[0].body;
+  assert.match(m.subject, /^Your daily feedback summary: 2 updates on 2 items/);
+  assert.match(m.text, /Reply one[\s\S]*Reply two/);
+  assert.doesNotMatch(m.text, /Reply zero/, 'what was already in the app before the summary was chosen');
+  assert.match(m.headers['List-Unsubscribe'], /^<https:\/\/feedback\.overyondrdev\.com\/unsubscribe\?t=/);
+  assert.equal(m.headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  // The next news waits for the next working day's summary; an empty day sends nothing.
   await call(`feedback/${a.data.id}/comments`, { method: 'POST', as: OTHER, body: { body: 'Reply three' } });
-  await flushNotices(env, { nowMs: Date.now() + 14 * 3600_000 });
-  assert.equal(sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER).length, 1, 'one a day');
-  await flushNotices(env, { nowMs: Date.now() + 32 * 3600_000 });
-  assert.equal(sent.filter((m) => m.url.includes('resend') && m.body.to[0] === VIEWER).length, 2);
+  await flushNotices(env, { nowMs: at9 + 3_600_000 });
+  assert.equal(mailsTo().length, 1, 'one a day');
+  const next9 = workingAt(9, at9 + 3_600_000) + 60_000;
+  await flushNotices(env, { nowMs: next9 });
+  assert.equal(mailsTo().length, 2);
+  await flushNotices(env, { nowMs: workingAt(9, next9 + 3_600_000) + 60_000 });
+  assert.equal(mailsTo().length, 2, 'empty summaries are never sent');
   assert.match(composeDigest([{ item: { message: 'm', asset_label: 'Flyer' }, notices: [{ kind: 'status', detail: { from: 'new', to: 'done' }, created_at: 'x' }] }]).text, /Status: New → Done/);
 });
 
-test('"due soon": one reminder to named reviewers still pending, the day before the due date', async () => {
+test('a named reviewer is asked once, right away (never the person adding themselves); "due soon" in working hours counts as a reminder', async () => {
   await pin(VIEWER, 'x');
   await review(BRAND, { state: 'in_review', version: 'v_abc123' });
-  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  await review(BRAND, { add: [VIEWER, OTHER], due_at: tomorrow }, 'round');
-  await review(OTHER, { decision: 'approved' }, 'decision');
   sent.length = 0;
-  assert.equal(await remindDue(env), 1);
-  assert.equal(await remindDue(env), 0, 'once');
+  const at10 = workingAt(10);
+  const due = new Date(at10 + 86_400_000).toISOString().slice(0, 10);
+  await review(BRAND, { add: [VIEWER, OTHER, BRAND], due_at: due }, 'round');
+  await tick();
+  const asks = sent.filter((x) => x.url.includes('resend'));
+  assert.deepEqual(asks.map((x) => x.body.to[0]).sort(), [OTHER, VIEWER].sort(), 'not to Bea, who added herself');
+  assert.match(asks[0].body.subject, /^Please review: Flyer option 1 \(round 1\)/);
+  assert.equal(asks[0].body.reply_to, BRAND);
+  assert.deepEqual(asks[0].body.headers, { 'List-Unsubscribe': '<https://feedback.overyondrdev.com/email>' });
+  // Removing and adding again is the same ask: never twice.
+  const r = (await rounds())[0];
+  await review(BRAND, { remove: [r.reviewers.find((x) => x.name === 'Colin C.').id] }, 'round');
+  await review(BRAND, { add: [OTHER] }, 'round');
+  await tick();
+  assert.equal(sent.filter((x) => x.url.includes('resend') && x.body.to[0] === OTHER).length, 1);
+  await review(OTHER, { decision: 'approved' }, 'decision');
+  await review(BRAND, { decision: 'approved' }, 'decision');
+  sent.length = 0;
+  // Sunday: nothing. A working day: Val (still pending) gets "due soon", once.
+  const sunday = (() => { let ms = at10; while (eastern(ms).weekday !== 0) ms += 3_600_000; return ms; })();
+  assert.equal(await remindDue(env, sunday), 0, 'not outside working hours');
+  assert.equal(await remindDue(env, at10), 1);
+  assert.equal(await remindDue(env, at10), 0, 'once');
   const m = sent.find((x) => x.url.includes('resend'));
   assert.deepEqual(m.body.to, [VIEWER]);
   assert.match(m.body.subject, /Review due tomorrow: Flyer option 1/);
+  assert.equal(env.DB.sqlite.prepare("SELECT reminders FROM email_asks WHERE kind = 'review' AND recipient = ?").get(VIEWER).reminders, 1, 'counts towards the two reminders');
 });

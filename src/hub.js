@@ -6,8 +6,10 @@
 //   item = { id, kind, title, url, stage, label, at, due?, from?, action? }
 //
 // What needs the person: asset review rounds where they are a named reviewer and haven't decided; feedback assigned to
-// them; threads that @mention them (last 14 days, still open); and, for owners, the most urgent items waiting for an
-// owner decision (the full count in counts.decisions).
+// them; questions put to them about their own feedback that wait for an answer; threads that @mention them (last 14
+// days, still open); and, for owners, the most urgent items waiting for an owner decision (the full count in
+// counts.decisions). The email rule (src/notify.js): an ask still open after two reminders is `overdue: true`, and the
+// person who asked sees it as "No answer yet" (kind 'overdue_ask'), never an email.
 //
 // Reachable ONLY through the named entrypoint `Hub` (src/index.js exports it): Cloudflare routes the public hostname to
 // the default export, so only a Worker with a service binding { entrypoint: "Hub" } can call it; the public /api/hub/*
@@ -55,7 +57,30 @@ export async function hubSummary(env, user) {
     needs.push({ id: `mention-${m.id}`, kind: 'mention', title: itemTitle(m), url: m.url && /^https:\/\/[a-z0-9.-]+\.overyondrdev\.com\//.test(m.url) ? m.url : ADMIN, stage: 'review',
       label: 'You were mentioned', action: 'Reply', at: m.created_at, from: m.by_email });
   }
-  const counts = { rounds: rounds.results.length, assigned: assigned.results.length, mentions: mentions.results.length };
+  // Questions put to them about their own feedback, still waiting for their answer (the last public comment).
+  const questions = await db.prepare(`SELECT f.id, f.title, f.message, f.page_title, f.path, f.url, c.author_email AS by_email, c.created_at FROM feedback f
+      JOIN comments c ON c.id = (SELECT id FROM comments WHERE feedback_id = f.id AND internal = 0 ORDER BY created_at DESC, id DESC LIMIT 1)
+     WHERE f.author_email = ? AND c.kind = 'question' AND c.author_email <> f.author_email AND f.status NOT IN ${CLOSED} ORDER BY c.created_at DESC LIMIT 10`).bind(user.email).all()
+    .catch(() => ({ results: [] }));
+  for (const q of questions.results) {
+    if (seen.has(`feedback-${q.id}`)) continue;
+    needs.push({ id: `question-${q.id}`, kind: 'question', title: itemTitle(q), url: q.url && /^https:\/\/[a-z0-9.-]+\.overyondrdev\.com\//.test(q.url) ? q.url : ADMIN, stage: 'off',
+      label: 'A question about your feedback', action: 'Answer', at: q.created_at, from: q.by_email });
+  }
+  // Overdue asks (two reminders, still open): marked on the person's own entries; listed for the person who asked.
+  const overdue = await db.prepare(`SELECT a.id, a.kind, a.feedback_id, a.recipient, a.asker, a.overdue_at, r.project, r.asset, r.number FROM email_asks a
+     LEFT JOIN review_rounds r ON r.id = a.round_id
+     WHERE a.overdue_at IS NOT NULL AND a.done_at IS NULL AND (a.recipient = ?1 OR a.asker = ?1) ORDER BY a.overdue_at DESC LIMIT 20`).bind(user.email).all().catch(() => ({ results: [] }));
+  for (const a of overdue.results) {
+    if (a.recipient === user.email) {
+      const key = a.kind === 'question' ? `question-${a.feedback_id}` : a.kind === 'assigned' ? `feedback-${a.feedback_id}` : `round-${a.project}-${a.asset}-${a.number}`;
+      for (const n of needs) if (n.id === key) n.overdue = true;
+    } else if (needs.length < 40) {
+      needs.push({ id: `overdue-${a.id}`, kind: 'overdue_ask', title: a.kind === 'review' ? 'A review you asked for' : a.kind === 'assigned' ? 'A comment you assigned' : 'A question you asked',
+        url: ADMIN, stage: 'off', label: 'No answer yet, after two reminders', action: 'Open', at: a.overdue_at, from: a.recipient, overdue: true });
+    }
+  }
+  const counts = { rounds: rounds.results.length, assigned: assigned.results.length, mentions: mentions.results.length, questions: questions.results.length };
   if (role === 'owner') {
     const n = await db.prepare(`SELECT COUNT(*) AS n FROM feedback WHERE status IN ${UNDECIDED}`).first();
     counts.decisions = (n && n.n) || 0;

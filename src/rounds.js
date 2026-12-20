@@ -11,11 +11,13 @@
 //     - Publish closes the round as Published; Reopen review opens the next round.
 //   Comments belong to the round of the version they were left on (or carried forward to); comments with no version or
 //   no spot belong to the current round.
-//   "Due soon": named reviewers who haven't decided get one reminder the day before the due date (sent from the
-//   notification flush that already runs on every API request and Yondr Ops' 5-minute call; no new cron).
+//   Emails (the email rule, src/notify.js): a newly named reviewer gets one "Please review" (an ask: right away, never
+//   twice, not for adding yourself). "Due soon": named reviewers who haven't decided get one reminder the day before the
+//   due date, on working days 8:00–18:00 Eastern; it counts towards the ask's two reminders (sent from the notification
+//   flush that already runs on every API request and Yondr Ops' 5-minute call; no new cron).
 import { avatarOf, CLOSED, REVIEW_LABEL, validVersion } from './review.js';
 import { namesFor } from './people.js';
-import { sendEmail } from './notify.js';
+import { composeReminder, eastern, inWorkingHours, assetInfo, listHeaders, requestReview, sendEmail, settingsUrl } from './notify.js';
 
 export const DECISIONS = ['pending', 'approved', 'changes_requested'];
 export const DECISION_LABEL = { pending: 'Pending', approved: 'Approved', changes_requested: 'Changes requested' };
@@ -109,7 +111,7 @@ export async function reopenRound(env, user, project, asset, version) {
 }
 
 /** Change the current round's settings and reviewers (the caller checked "manage"). Returns null or [status, message]. */
-export async function updateRound(env, user, project, asset, b, cleanEmails) {
+export async function updateRound(env, user, project, asset, b, cleanEmails, ctx = null) {
   const cur = await ensureRound(env, project, asset);
   if (!cur) return [409, 'Set a review state first: that starts round 1.'];
   if (cur.closed_at) return [409, 'This round is closed.'];
@@ -122,8 +124,15 @@ export async function updateRound(env, user, project, asset, b, cleanEmails) {
   if ('require_reviewers' in b) { sets.push('require_reviewers = ?'); args.push(b.require_reviewers ? 1 : 0); }
   if (sets.length) await env.DB.prepare(`UPDATE review_rounds SET ${sets.join(', ')}, updated_by = ?, updated_at = ? WHERE id = ?`).bind(...args, user.email, now(), cur.id).run();
   const add = cleanEmails(b.add || []);
+  const added = [];
   for (const email of add.slice(0, 25)) {
-    await env.DB.prepare('INSERT OR IGNORE INTO round_reviewers (round_id, email, added_by, added_at) VALUES (?, ?, ?, ?)').bind(cur.id, email, user.email, now()).run();
+    const r = await env.DB.prepare('INSERT OR IGNORE INTO round_reviewers (round_id, email, added_by, added_at) VALUES (?, ?, ?, ?)').bind(cur.id, email, user.email, now()).run();
+    if (r.meta && r.meta.changes) added.push(email);
+  }
+  // Each newly named reviewer is asked to review (an ask under the email rule: right away, once).
+  if (added.length && cur.state === 'in_review') {
+    const round = sets.length ? await currentRound(env, project, asset) : cur;
+    await requestReview(env, ctx, round, added, user.email);
   }
   const remove = (Array.isArray(b.remove) ? b.remove : []).map(Number).filter(Number.isInteger).slice(0, 25);
   for (const id of remove) await env.DB.prepare('DELETE FROM round_reviewers WHERE id = ? AND round_id = ?').bind(id, cur.id).run();
@@ -178,24 +187,28 @@ export async function readRounds(env, project, asset, items, rows, user) {
   });
 }
 
-/** "Due soon": one reminder to each named reviewer still Pending on an open round due within a day. */
+/** "Due soon": one reminder to each named reviewer still Pending on an open round due within a day. Working days,
+ *  8:00–18:00 Eastern only; it counts towards the ask's two reminders and never comes the same day as another one. */
 export async function remindDue(env, nowMs = Date.now()) {
+  if (!inWorkingHours(nowMs)) return 0;
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const tomorrow = new Date(nowMs + 86_400_000).toISOString().slice(0, 10);
-  const { results } = await env.DB.prepare(`SELECT rr.id, rr.email, r.asset, r.project, r.number, r.due_at, r.version FROM round_reviewers rr JOIN review_rounds r ON r.id = rr.round_id
+  const { results } = await env.DB.prepare(`SELECT rr.id, rr.email, rr.round_id, r.asset, r.project, r.number, r.due_at, r.version FROM round_reviewers rr JOIN review_rounds r ON r.id = rr.round_id
     WHERE rr.decision = 'pending' AND rr.reminded_at IS NULL AND r.closed_at IS NULL AND r.due_at IS NOT NULL AND r.due_at >= ? AND r.due_at <= ? LIMIT 50`).bind(today, tomorrow).all()
     .catch(() => ({ results: [] }));
   let sent = 0;
+  const day = eastern(nowMs).date;
   for (const x of results || []) {
+    const ask = await env.DB.prepare("SELECT id, reminders, reminded_at, asker FROM email_asks WHERE ref = ? AND recipient = ?").bind(`review:${x.round_id}`, x.email).first().catch(() => null);
+    if (ask && (ask.reminders >= 2 || (ask.reminded_at && eastern(Date.parse(ask.reminded_at)).date === day))) continue;
     const claim = await env.DB.prepare('UPDATE round_reviewers SET reminded_at = ? WHERE id = ? AND reminded_at IS NULL').bind(new Date(nowMs).toISOString(), x.id).run();
     if (!claim.meta || claim.meta.changes !== 1) continue;
-    const item = await env.DB.prepare('SELECT url, asset_label FROM feedback WHERE COALESCE(project, site) = ? AND asset = ? ORDER BY id DESC LIMIT 1').bind(x.project, x.asset).first();
-    const label = (item && item.asset_label) || x.asset;
-    const link = item && /^https:\/\//.test(item.url || '') ? item.url.split('?')[0] : null;
-    const text = ['Hello,', '', `Your review of ${label} (round ${x.number}) is due ${x.due_at === today ? 'today' : 'tomorrow'} (${x.due_at}).`,
-      'Open it to leave your comments and give your decision: Approved or Changes requested.', '', link ? `Open: ${link}` : '', '', '— Yondr Feedback'].join('\n');
-    try { if (await sendEmail(env, { to: x.email, subject: `Review due ${x.due_at === today ? 'today' : 'tomorrow'}: ${label}`, text, html: `<pre style="font:15px/1.5 Arial,sans-serif">${text.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c])}</pre>` })) sent++; } catch (e) { console.error('due reminder', e && e.message); }
+    if (ask) await env.DB.prepare('UPDATE email_asks SET reminders = reminders + 1, reminded_at = ? WHERE id = ?').bind(new Date(nowMs).toISOString(), ask.id).run();
+    const info = await assetInfo(env, x.project, x.asset);
+    const dueWord = x.due_at === today ? 'today' : 'tomorrow';
+    const { headers } = await listHeaders(env, x.email, 'ask');
+    const msg = composeReminder({ kind: 'review', label: info.label, url: info.link, due: x.due_at, dueWord }, { settings: settingsUrl(env) });
+    try { if (await sendEmail(env, { to: x.email, ...msg, headers, replyTo: (ask && ask.asker) || null })) sent++; } catch (e) { console.error('due reminder', e && e.message); }
   }
   return sent;
 }
-export { validVersion };

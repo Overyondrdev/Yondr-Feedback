@@ -29,9 +29,9 @@ beforeEach(() => resetSchemaCache());
 test('SCHEMA_VERSION moves with the schema: changing SCHEMA, ADDED_COLUMNS or AFTER needs a bump here and in the code', () => {
   const fp = createHash('sha256').update(JSON.stringify({ SCHEMA, ADDED_COLUMNS, AFTER })).digest('hex').slice(0, 16);
   // If this fails you changed the schema: bump SCHEMA_VERSION in src/schema.js, then put the new pair here.
-  assert.deepEqual({ version: SCHEMA_VERSION, fp }, { version: 2, fp: FINGERPRINT });
+  assert.deepEqual({ version: SCHEMA_VERSION, fp }, { version: 3, fp: FINGERPRINT });
 });
-const FINGERPRINT = '0c4a415594190b18';
+const FINGERPRINT = 'e01ebf266659b625';
 
 test('a new database: the first check applies the schema and records the version; the next isolate only reads it', async () => {
   const db = counting(fakeD1());
@@ -165,7 +165,7 @@ test('flushNotices with nothing pending makes one query and returns', async () =
   await applySchema(db);
   db.n.single = 0; db.n.batch = 0;
   const out = await flushNotices({ DB: db, RESEND_API_KEY: 'x' });
-  assert.deepEqual(out, { sent: 0, off: 0, waiting: 0, failed: 0, expired: 0 });
+  assert.deepEqual(out, { sent: 0, off: 0, waiting: 0, failed: 0, expired: 0, bell: 0, reminders: 0 });
   assert.equal(db.n.single, 1);
   assert.equal(await hasWork(db), false);
   db.sqlite.prepare("INSERT INTO author_notices (feedback_id, recipient, kind, created_at) VALUES (1, 'cy.staff@overyondr.com', 'comment', ?)").run(new Date().toISOString());

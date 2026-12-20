@@ -10,6 +10,7 @@ import { resetPortalCache } from '../src/portals.js';
 import { resetNameCache } from '../src/people.js';
 import { carryList, cleanMentions, cleanReview, countDigest, hueOf, initialsOf } from '../src/review.js';
 import { fakeD1, fakeKV } from './helpers.js';
+import { flushNotices, MENTION_DELAY_MS } from '../src/notify.js';
 
 const OWNER = 'ada.owner@overyondr.com';      // owner of the feedback tool
 const VIEWER = 'val.viewer@overyondr.com';    // Asset Library Viewer
@@ -139,6 +140,8 @@ test('@mentions: the colleague may then see, reply and react, gets one email, an
   const notices = env.DB.sqlite.prepare("SELECT recipient, kind, outcome FROM author_notices WHERE kind = 'mention'").all();
   assert.equal(notices.length, 1);
   assert.equal(notices[0].recipient, OTHER);
+  assert.ok(!sent.some((s) => s.url.includes('resend') && s.body.to[0] === OTHER), 'a mention waits 10 minutes');
+  await flushNotices(env, { nowMs: Date.now() + MENTION_DELAY_MS + 1000 });
   const mail = sent.find((s) => s.url.includes('resend') && s.body.to[0] === OTHER);
   assert.ok(mail, 'the mentioned colleague got an email');
   assert.match(mail.body.subject, /mentioned you on Flyer option 1/);

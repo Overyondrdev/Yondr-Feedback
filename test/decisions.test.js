@@ -94,7 +94,7 @@ test('owners only: admins and staff get 403 for every decision, and can\'t set t
   assert.equal(noCsrf.status, 403, 'CSRF unchanged');
 });
 
-test('deny: Denied with the owner\'s reason as a reply; a kind email; logged', async () => {
+test('deny: Denied with the owner\'s reason as a reply; in the app, not an email (the email rule); logged', async () => {
   await setup();
   const id = await newItem();
   const r = await decide(id, { action: 'deny', reason: 'We’re keeping the current layout for launch, but thank you!' });
@@ -103,11 +103,10 @@ test('deny: Denied with the owner\'s reason as a reply; a kind email; logged', a
   const reply = r.data.comments.at(-1);
   assert.deepEqual([reply.internal, reply.body], [0, 'We’re keeping the current layout for launch, but thank you!']);
   assert.ok(r.data.activity.some((a) => a.action === 'decided' && a.detail.decision === 'deny'));
-  assert.equal(mails.length, 1);
-  assert.equal(mails[0].to[0], STAFF);
-  assert.equal(mails[0].subject, `About your feedback #${id}`);
-  assert.match(mails[0].text, /Status: New → Won’t do/);
-  assert.match(mails[0].text, /keeping the current layout/);
+  // A status update needs nothing from the author: the app (My feedback) and their daily summary, if they chose one.
+  assert.equal(mails.length, 0);
+  const notes = env.DB.sqlite.prepare('SELECT kind, outcome, recipient FROM author_notices WHERE feedback_id = ? ORDER BY id').all(id);
+  assert.deepEqual(notes.map((n) => [n.kind, n.outcome, n.recipient]), [['status', 'bell', STAFF], ['comment', 'bell', STAFF]]);
 });
 
 test('later: parked with the reminder date, out of the open list, no email; reopen brings it back', async () => {
@@ -139,9 +138,10 @@ test('reject: a category, a kind reply for the author, the note stays with the t
   const pub = r.data.comments.find((c) => !c.internal);
   assert.match(pub.body, new RegExp(`Someone has already raised the same thing.*see #${first}`));
   assert.equal(r.data.comments.find((c) => c.internal).body, 'Merged into the first one.');
-  assert.equal(mails.length, 1);
-  assert.match(mails[0].text, /Status: New → Closed/);
-  assert.doesNotMatch(mails[0].text, /Merged into/, 'internal notes never reach the author');
+  assert.equal(mails.length, 0, 'a status update: the app only');
+  const notes = env.DB.sqlite.prepare('SELECT detail FROM author_notices WHERE feedback_id = ?').all(id);
+  assert.ok(notes.length >= 1);
+  assert.ok(notes.every((n) => !/Merged into/.test(n.detail)), 'internal notes never reach the author');
   const staffView = await call(`feedback/${id}`);
   assert.ok(!staffView.data.comments.some((c) => c.internal));
 });
@@ -234,8 +234,8 @@ test('still valid? fixed → Already fixed with evidence, the author thanked; ch
   assert.match(r.data.item.validity.summary, /now reads/);
   assert.equal(r.data.item.validity.checked_at, '2026-12-04T10:00:00Z');
   assert.match(r.data.comments.at(-1).body, /^This was already fixed\. Thanks!/);
-  assert.equal(mails.length, 1);
-  assert.equal(mails[0].subject, `Your feedback #${id} was already fixed — thanks!`);
+  assert.equal(mails.length, 0, 'thanked in the app (and the daily summary), not by email');
+  assert.equal(env.DB.sqlite.prepare("SELECT COUNT(*) AS n FROM author_notices WHERE feedback_id = ? AND outcome = 'bell'").get(id).n, 2);
   const filtered = await call('feedback?scope=all&status=already_fixed', { as: OWNER });
   assert.deepEqual(filtered.data.items.map((i) => i.id), [id], 'shown under its own filter');
   assert.equal((await decide(id, { action: 'reopen' })).data.item.status, 'new', 'the owner can reopen it if the check was wrong');

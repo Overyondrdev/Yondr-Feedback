@@ -219,8 +219,9 @@ What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is 
   person can see.
 - **@mentions**: `mentions: [emails]` on a new item or a reply (work addresses only, at most 10; never in an internal
   note). A mentioned colleague may then read the thread, reply and react (`access.via: 'mention'`; not resolve), it is in
-  their `annotations`, and they get **one email** ("<Name> mentioned you on <asset>", with the `?comment=` link; the
-  same opt-out and hourly rule as the author's emails). Table `mentions`.
+  their `annotations`, and they get **one email** ("<Name> mentioned you on <asset>", with the `?comment=` link) after
+  10 minutes, under the email rule (*Emails to people*: three or more become one email, Mentions can be turned off).
+  Table `mentions`.
 - **Resolve your own**: the author of a comment on a portal's asset may mark it done (resolve) and reopen it
   (`PATCH feedback/:id { status: 'done' | 'reviewing' }`); other feedback stays with the admins, as before.
 - **Place a general comment**: `PATCH feedback/:id { anchor }` adds a spot to an item that has none (its author, the
@@ -271,8 +272,9 @@ What this tool adds for it (`src/review.js`, `src/anchors.js`; who sees what is 
   { project, asset, due_at?, require_reviewers?, add?: [emails], remove?: [reviewer ids] }` (admins and the portal's
   admins and owners; activity `round_updated`); `POST reviews/decision { project, asset, decision, note? }` (a named
   reviewer, for themselves; `round_decision`). **"Due soon"**: named reviewers still pending on an open round due today or
-  tomorrow get one reminder email (sent from the notification flush that runs on API requests and Yondr Ops' 5-minute
-  call; `round_reviewers.reminded_at`).
+  tomorrow get one reminder email on a working day, 8:00–18:00 Eastern (sent from the notification flush that runs on API
+  requests and Yondr Ops' 5-minute call; `round_reviewers.reminded_at`; it counts towards the ask's two reminders). A
+  newly named reviewer gets one **"Please review"** email right away (an ask; never when you add yourself).
 
 
 ### JavaScript API
@@ -355,8 +357,9 @@ A launcher tab (or the toolbar button) opens a panel in a Shadow DOM (no style l
   personal or confidential details (names, emails, phone numbers, client information)."* (auto-fix may file the bug as
   a public GitHub issue; see "Yondr Ops").
 - **My feedback**: the person's items on this page/item or everywhere, status, replies from the team, reply, withdraw
-  while new. A dot shows new activity. At the bottom, **Email me about my feedback** (on by default; shown when emails
-  are on, see *Emails to authors*). Automatic comments from Yondr Ops show as "Yondr Ops · Automatic".
+  while new. A dot shows new activity (this is where replies and status changes arrive: they are not emailed). At the
+  bottom, **Email settings** (Asked to act locked on, Mentions, Daily summary; shown when emails are on, see *Emails to
+  people*). Automatic comments from Yondr Ops show as "Yondr Ops · Automatic".
 - **On this page** (only when an owner turns on *Staff can see everyone's feedback on a page*, see *Settings*):
   everyone's feedback on the same page (or the same asset): type, status, title, message, the author's name from the
   people directory as "First L." (never an email address), and **+1** ("me too") instead of sending the same thing
@@ -454,7 +457,7 @@ Every decision is in the activity log (`decided`) with the owner.
 | Action | Status | What happens |
 | --- | --- | --- |
 | **Implement** | `implementing` | The system builds it (below). |
-| **Deny** | `wont_do` (shown as **Denied**) | "We won't do this": valid but declined. Optional reason, posted as a reply the author sees (or a kind default); a kind email. |
+| **Deny** | `wont_do` (shown as **Denied**) | "We won't do this": valid but declined. Optional reason, posted as a reply the author sees (or a kind default); in the app, not emailed (*Emails to people*). |
 | **Later** | `later` | Parked, out of the active queue (Open). Optional **remind me on** date (`remind_on`): Yondr Ops reminds the owners that day (`feedback_later_due`). Optional note for the team. **No email.** |
 | **Reject** | `rejected` (shown to authors as Closed) | Not actionable: **duplicate** (of #n), **spam**, **not an issue**, **can't reproduce**, **other**. The author gets a kind reply for the category; the owner's note stays internal. |
 | **Reopen** | `new` | From Later, Denied, Rejected or Already fixed. |
@@ -475,7 +478,7 @@ Inbox quick filters: **Open** (the active queue) · **New** · **Later** · **Im
 4. Clear → **Implementing**, with live progress on the item (refreshing every 8 seconds): **Queued → Building → Ready
    for your approval → Publishing → Live**. "Ready for your approval" links to the fix in Ops (**Review and approve in
    Ops**; nothing goes live without it) and the change on GitHub. Live → **Done** with *"Done: built automatically and
-   live since …"*; the author gets the usual email. A build that fails → **Planned** with a team note (a person takes it).
+   live since …"*; the author sees it under My feedback. A build that fails → **Planned** with a team note (a person takes it).
 5. The cost estimate (about $2 a run, and this month's spend) is shown with the questions.
 
 ### Still valid?
@@ -488,7 +491,7 @@ daily for open items whose repository changed. Each item shows the latest result
 valid** or **Can't tell**, the summary (e.g. "the heading now reads X; changed in #12 on 28 Nov"), the evidence, the
 commits and when it was checked. Only a clear **Fixed** moves an item still in review (New, In review, Agreed, Planned,
 Later) to **Already fixed** (`already_fixed`): never deleted, under its own filter, **Reopen** if the check was wrong.
-The author gets *"This was already fixed. Thanks!"* (the usual email rules). Changed and Can't tell stay in review,
+The author gets *"This was already fixed. Thanks!"* as a reply (in the app; *Emails to people*). Changed and Can't tell stay in review,
 flagged on the item and in the Inbox row.
 
 ### Roles from Yondr Ops
@@ -558,7 +561,7 @@ Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <O
   comment *"Fixed automatically — live since 3 Dec 2026, 14:05 UTC. If it still isn't right, reply here."*;
   `reverted` / `rejected` → back to **In review** with a comment that the team looks at it again. An item an admin
   marked **Won't do** keeps its status and gets an internal note. Comment author and activity actor: `yondr-ops`.
-  Once per fix and event; the author gets the usual email. These changes are never reported back to Ops.
+  Once per fix and event; the author sees it under My feedback (not emailed). These changes are never reported back to Ops.
 - `POST /api/ops/autofix` `{ feedback_id, autofix_id, event: "progress", state, kind?, issue_url?, pr_url?, message? }`:
   where a fix stands (`queued`, `building`, `awaiting_approval`, `publishing`, `failed`, `cancelled`, `with_team`), shown
   on the item. An item being implemented that fails or goes to the team becomes **Planned** (team note). Once per state.
@@ -567,8 +570,8 @@ Ops calls this tool over its service binding (`FEEDBACK`), with `X-Ops-Token: <O
   outcome or progress event keeps the stored `implement_json.state` in step.
 - `POST /api/ops/autofix` `{ feedback_id, event: "validity", validity: { result, summary, evidence, checked_at, commits } }`:
   Ops' daily "Still valid?" result (no `autofix_id`); Fixed closes an item still in review as Already fixed.
-- `POST /api/ops/notify`: sends author emails that waited for their hour. With nothing waiting and no review due, one
-  read and done.
+- `POST /api/ops/notify`: sends what waited (the hour, mentions, daily summaries, reminders; *Emails to people*). With
+  nothing waiting, no ask to remind and no review due, one read and done.
 - `GET /api/ops/health` (token only; no Origin or CSRF header needed): Ops' deep check `deep:feedback`. One
   `SELECT 1 … FROM feedback LIMIT 1`, timed, no schema check; answers `{ ok: true, db_ms }` (200) or `{ ok: false }`
   (503) and nothing else. Without the right token: 401.
@@ -577,35 +580,64 @@ In the admin, each item's details have an **Auto-fix** row linking to its status
 (`https://ops.overyondrdev.com/#autofix/feedback/<id>`), where admins see the timeline, can mark it objective or
 subjective, and can revert a fix.
 
-## Emails to authors
+## Emails to people
 
-When someone else **replies publicly** to an item (internal notes never) or **changes its status** (an admin, or Yondr
-Ops when an automatic fix goes live or is undone), the author gets an email from **feedback@overyondrdev.com**
-("Yondr Feedback"): what changed (net status change, e.g. "New → Done"), the replies, and a link to the page with
-"Give feedback → My feedback". **At most one email per item per hour**: news within the hour is collected and sent as
-one email when the hour is over. Nobody is emailed about their own changes. Owner decisions: **Deny** and **Reject** send
-a kind email (subject "About your feedback #n", the reason or the category's reply in it); **Already fixed** sends "Your
-feedback #n was already fixed — thanks!"; **Later**, **Implement** (while it is being built) and reopening from Later
-send nothing; the author hears when it is live (Done). Each person can turn it off with **Email me
-about my feedback** in the widget's My feedback tab (on by default; `PATCH /api/me { email_me }`). A follow-up question gets the subject
-*"A question about your feedback #n"* and "… asked you a question"; for a pinned comment the email links to the asset
-with `?comment=<id>`. Someone **@mentioned** on a thread (asset review) gets one email, "<Name> mentioned you on
-<asset>", with the comment and the `?comment=` link (`author_notices.kind = 'mention'`, the recipient is the person
-mentioned; same hourly rule and opt-out).
+The platform's **email rule** (overyondr-website-v1 handbook 06, "Emails to people: one rule for every portal"; owner,
+20 Dec 2026: *"I want to ensure that people aren't receiving too many emails. We need to follow best practices"*). An
+email has to need the person; everything else stays in the app. All emails come from **feedback@overyondrdev.com**
+("Yondr Feedback").
 
-**Daily digest** (owner, 8 Dec 2026: emails that scale for mass rounds of feedback): a person can choose **one daily
-digest** instead of an email per update (`PATCH /api/me { digest: true }`; the Asset Library's comments panel has the
-choice). Their news is then collected and sent as one email, at most once a day and once the oldest news is six hours
-old: every comment with what happened (replies, questions, statuses, assignments, mentions) and its link
-(`notify_prefs.digest`, `digest_sent_at`). The opt-out still wins.
+| Kind | What sends it here | When | Switch off? |
+| --- | --- | --- | --- |
+| **Asked to act** | A **question** to an item's author ("Ask a question"; *"Please answer: a question about your feedback #n “…”"*); a comment **assigned** to someone (*"Please handle: a comment on <asset> assigned to you"*); a **named reviewer** added to a review round (*"Please review: <asset> (round n)"*); their reminders | Right away | No (shown locked in Email settings, with the reason) |
+| **Mentioned** | An **@mention** on a thread (asset review; *"<Name> mentioned you on <asset>"*) | After 10 minutes; three or more waiting become one email (*"3 mentions for you: …"*) | Yes (on by default) |
+| **Everything else** | Replies and **status changes** for an item's author (In review, Done, Denied, Closed, Already fixed, a verified auto-fix, Won't change with its reason), the overdue note for the person who asked | **In the app only**: the widget's My feedback (a dot shows new activity) and the Dev Portal home (*needs you*) | Optional **daily summary**, off by default, at a time the person picks (8:00–17:00 Eastern) |
+
+**Limits.** Never an email about your own action (not even an app note). At most **one email per item per person per
+hour**: later news for that item waits for its next email (an ask email carries whatever else waited for that item).
+The same ask is never sent twice (table `email_asks`, unique per ask and person: re-adding a reviewer or re-assigning to
+the same person sends nothing new). **Reminders only for asks, at most two**: after **2** and **5 working days**
+(Monday–Friday, America/New_York); a review's **"due soon"** reminder (the day before its due date) counts as one of the
+two. Two working days after the last reminder the ask is **overdue**: it shows as overdue on the Dev Portal home for
+both people, and the person who asked gets **one** note (in the app, or in their daily summary; never an email). At most
+**10 mention emails per person a day**; the rest wait for the daily summary (or stay in the app). Reminders and
+summaries go out only on **working days, 8:00–18:00 Eastern**; asks and mentions go out when they happen. An empty
+summary is never sent. Later, Implement (while it is being built) and reopening from Later are not news at all.
+
+**Every email**: a subject that names the item and what is needed, one button to the item (the page, or the pinned
+comment with `?comment=<id>`), a plain-text part, *"You're getting this because …"*, a footer link to **Email settings**
+(`/email`), `List-Unsubscribe` and Reply-To the person who acted (when one person did). For mentions and the daily
+summary, `List-Unsubscribe` is a **one-click** link (`List-Unsubscribe-Post: List-Unsubscribe=One-Click`, RFC 8058) that
+turns that kind off for that person; for asks it opens Email settings.
+
+**Email settings** — in the widget's **My feedback** tab and on its own page, **https://feedback.overyondrdev.com/email**
+(any signed-in person; every email links there): *Asked to act* (always on, locked), *Mentions* (on/off), *Daily
+summary* (Off or 8:00 … 17:00 Eastern). `GET /api/me` → `email_settings: { mentions, summary, asks: true,
+summary_times, timezone, url }`; `PATCH /api/me { mentions?: boolean, summary?: 'HH:MM' | null }`. Older choices carry
+over without rewriting rows: **"Email me about my feedback" off** (`email_me = 0`) is now *Mentions off* (replies and
+status changes no longer email anyone), and the Asset Library's **"Daily digest"** (`digest = 1`) is a *daily summary at
+9:00*. The older `PATCH /api/me { email_me }` and `{ digest }` still work (they set Mentions and the summary), and
+`email_me`, `digest` and `digest_me` are still in the answers.
+
+**One-click unsubscribe** — `/unsubscribe?t=<token>` is the one path besides the widget and brand files that needs **no
+sign-in** (mail apps call it without cookies). The token is `base64url(email).kind.HMAC-SHA-256` (kind `mentions` or
+`summary` only), with a key derived from the Worker's email secret (`RESEND_API_KEY`; on staging the staging-only
+`STAGING_TEST_PRIVATE_JWK`; an optional `EMAIL_LINK_SECRET` overrides both), so no new secret: rotating the key only
+retires older links ("open Email settings"). GET shows a button and changes nothing (link scanners); POST turns that
+one kind off for the person it names. A forged, altered or unknown token is a 400 that changes nothing.
 
 - Sending (`src/notify.js`): Resend, with the `RESEND_API_KEY` secret on this Worker (Resend → API Keys, *Sending
-  access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the toggle
-  is hidden; the admin's Settings card says "Emails to authors: off".
-- Waiting emails are sent by the next API request after the hour (at most once a minute) and by Yondr Ops' 5-minute
-  run (`POST /api/ops/notify`). This Worker has no cron of its own: the account's 5 cron slots are used.
-- News older than 3 days that never went out is dropped (`expired`); one failed send is not retried (`failed`).
-- On staging, emails go to the **Outbox** (`/__staging/outbox`), never to an inbox.
+  access*, domain `overyondrdev.com`, which is verified). **Without the key nothing is queued or sent** and the Email
+  settings are hidden in the widget; the admin's Settings card says "Emails: off".
+- What has to wait (the hour, a mention's 10 minutes, a summary's time, reminders) is sent by the next API request (at
+  most once a minute) and by Yondr Ops' 5-minute run (`POST /api/ops/notify`). This Worker has no cron of its own: the
+  account's 5 cron slots are used.
+- `author_notices.outcome`: `sent`, `bell` (in the app only), `summary` (waiting for the person's daily summary; still
+  `sent_at IS NULL`), `gone` (item deleted, mention or assignment removed), `failed` (not retried), `expired` (news
+  older than 3 days that never went out; 7 days for news waiting for a summary).
+- On staging, emails go to the **Outbox** (`/__staging/outbox`, with their headers and Reply-To), never to an inbox.
+  `POST /__staging/flush { minutes }` (CI key) sends what is waiting as if it were that many minutes later (the e2e
+  tests use it for the 10-minute mention wait).
 - If an email doesn't arrive at work, Gmail may be filtering it: IT adds `overyondrdev.com` to the approved senders
   (Google Admin console → Apps → Google Workspace → Gmail → Spam, phishing and malware → Spam; handbook runbook
   "Email isn't arriving").
@@ -620,7 +652,7 @@ People & access → **Settings** (admins see it; **only owners change it**; `GET
 | Staff can see everyone's feedback on a page (`page_visibility`: `own` / `staff`) | `own` (off) | On: the widget's *On this page* tab and +1 (above). Off: everyone sees only their own feedback. |
 | Everyone sees all comments on the Asset Library's assets (`review_visibility_assets`: `everyone` / `own`) | `everyone` (on) | *Asset review*: on, every signed-in person sees every comment on an asset; off, the brand team sees all and others their own. |
 
-The card also says whether emails to authors are on.
+The card also says whether emails are on, sums up the email rule and links to your Email settings (`/email`).
 
 ## Staging
 
@@ -660,14 +692,15 @@ the library who is NOT an owner or admin here, the way the real owners use stagi
 **End-to-end tests** (`e2e/`, workflow *E2E (staging)*: after a staging deploy, on demand and weekday mornings; actions
 pinned by SHA, traces off, skipped until the secret exists): the journey (Cy sends feedback from the test page with a
 type and a part and no screenshot → Ben triages it in the admin: filters, status, owner, reply → Cy sees it under My
-feedback and gets one email in the Outbox → a simulated verified auto-fix makes it Done with the automatic comment →
-Ada turns on the visibility setting → Dee sees Cy's item by name and +1s it → Cy turns emails off) and permissions
+feedback with no email → Ben asks Cy a question and Cy gets one email in the Outbox (subject, why, settings link,
+Reply-To, List-Unsubscribe) → a simulated verified auto-fix makes it Done with the automatic comment → Ada turns on the
+visibility setting → Dee sees Cy's item by name and +1s it → Cy changes Email settings in the widget and on `/email`) and permissions
 (signed out, staff vs admin vs owner in the UI and API, CSRF, staging-only CORS, the live tool refuses a test session)
 the **pinned comments** (`e2e/pinned.spec.mjs`, on the test page's sample flyer, `?annotate=1`: Cy pins a comment
 at a spot → it is there after a reload → Dee can't see it → Ben asks a question in the pin's thread → Cy answers → Ada
 finds the spot in the dashboard and its link opens the page with the pin highlighted → layout at 375, 768, 1280)
 the **asset review API** (`e2e/review.spec.mjs`: the demo seed, who sees what, Agree / Disagree, a mention emailed
-to the Outbox, resolving your own, the review state and digest; the viewer itself is tested in the Asset Library)
+to the Outbox after its 10 minutes (`/__staging/flush`), resolving your own, the review state and digest; the viewer itself is tested in the Asset Library)
 and the **layout check** (`e2e/layout.spec.mjs` with `e2e/layout.mjs`, a byte-identical copy of the canonical helper
 overyondr-website-v1 `scripts/layout.mjs`, at 375, 768 and 1280 px; `LAYOUT_WIDTHS=1024,1440` for others, `LAYOUT_SHOTS=<dir>` saves a
 screenshot of each state): every admin view, an item with a screenshot and page/section/asset context, the enlarged
@@ -693,8 +726,9 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `client_errors` | Browser errors: `project`, `page_path`, `message`, `source`, `count`, `first_seen`, `last_seen` (one row per project + page + message + source; no user) |
 | `client_error_hits`, `client_error_limits` | Short-lived counters for the 15-minute Ops window and the hourly rate limit (keyed on a SHA-256 of the email); rows older than a day are pruned |
 | `settings` | Tool settings (`page_visibility`), who changed them and when |
-| `notify_prefs` | Each person's "Email me about my feedback" (`email_me`; no row = on) |
-| `author_notices` | News for an author (`status` / `comment`), `sent_at` and `outcome` (`sent`, `off`, `gone`, `failed`, `expired`) |
+| `notify_prefs` | Each person's Email settings: `mentions` (NULL = follows the older `email_me`), `summary_at` (`'HH:MM'` Eastern, `''` off; NULL = follows the older `digest`), `summary_sent_on`; no row = Mentions on, summary off (*Emails to people*) |
+| `author_notices` | News for one person about one item (`status` / `comment` (+ `question`) / `mention` / `assigned` / `overdue`), `sent_at` and `outcome` (`sent`, `bell`, `summary`, `off`, `gone`, `failed`, `expired`) |
+| `email_asks` (2026-12) | Every ask (`question` / `assigned` / `review`, `ref`, `recipient`, `asker`, `asked_at`), unique per ask and person; `reminders` (≤ 2), `reminded_at`, `overdue_at`, `done_at`. Never deleted |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
 | `mentions` (2026-12) | Asset review: people @mentioned on a thread (`feedback_id`, `email`, `by_email`, `comment_id`); they may then see and reply to it |
@@ -722,8 +756,8 @@ reporting added the three `client_error*` tables (`migrations/0003_client_errors
 
 | Method + path | Who | What |
 | --- | --- | --- |
-| `GET me` | anyone | `{ email, role, isAdmin, email_me, emails_on, page_visibility }` |
-| `PATCH me` | anyone | `{ email_me: true \| false }`: Email me about my feedback |
+| `GET me` | anyone | `{ email, role, isAdmin, email_me, digest, emails_on, page_visibility, email_settings: { mentions, summary, asks: true, summary_times, timezone, url } }` |
+| `PATCH me` | anyone | `{ mentions?: boolean, summary?: 'HH:MM' \| null }`: Email settings (older `{ email_me }` = Mentions, `{ digest }` = summary at 9:00) |
 | `GET annotations?project=&asset=<id>[,<id>…]` | anyone | The comments on these assets this person may see (*Comments pinned to an asset*), oldest first: `{ scope: 'all' \| 'own', via: 'admin' \| 'portal' \| 'own', can_manage, items: [{ id, project, asset, asset_label, type, priority, status, title, message, created_at, updated_at, anchor, anchor_text, open, replies, awaiting_author, mine, author_name }] }` (no email addresses; `anchor: null` = a general comment) |
 | `POST feedback/:id/reaction` | anyone who can see the item | `{ value: 1 \| -1 \| 0 }` → `{ id, reactions }` (*Asset review*) |
 | `GET reviews?project=&asset=`, `POST reviews`, `POST reviews/digest` | anyone / admins and the portal's admins and owners | An asset's review state and digest (*Asset review*) |
@@ -776,7 +810,9 @@ The public host answers 404 on `/api/hub/*` (no CORS either). Nothing is written
 
 ## Security
 
-- **Sign-in**: every request except `/widget.js`, `/brand/*`, `/robots.txt` and CORS preflights needs a valid
+- **Sign-in**: every request except `/widget.js`, `/brand/*`, `/robots.txt`, CORS preflights and the signed one-click
+  `/unsubscribe?t=` (*Emails to people*: the HMAC token is the permission; it can only turn one optional email kind off
+  for the person it names) needs a valid
   `yondr_session` (verified by `src/yondr-session.js`, an unchanged copy of
   `overyondr-website-v1/auth/src/session.js`; CI compares them). Pages redirect to the sign-in page; the API answers
   401 JSON. There is no Cloudflare Access fallback.

@@ -1,9 +1,10 @@
 // The main journey through the real UI, one person at a time:
 //   Cy (staff) sends feedback from a page with the widget (type, part, no screenshot) → Ben (admin) triages it in the
-//   admin (filters, status, owner, reply) → Cy sees it under My feedback and gets an email (staging Outbox) → Yondr Ops
+//   admin (filters, status, owner, reply) → Cy sees it under My feedback (no email: news, not an ask) → Ben asks Cy a
+//   question → Cy gets one email (staging Outbox; the email rule) → Yondr Ops
 //   verifies a fix (simulated with the real code) → Done with the automatic comment → Ada (owner) turns on "Staff can
 //   see everyone's feedback on a page" → Dee sees Cy's item under "On this page" (a name, no email) and adds +1 →
-//   Cy turns off "Email me about my feedback".
+//   Cy changes Email settings (Mentions off, a daily summary; Asked to act stays locked).
 import { test, expect } from '@playwright/test';
 import { P, TEST_PAGE, call, opsEvent, outbox, pageAs } from './helpers.mjs';
 
@@ -62,7 +63,7 @@ test('an admin triages it: filters, status, owner and a reply', async ({ browser
   await page.context().close();
 });
 
-test('the author sees the update under My feedback and gets one email (Outbox)', async ({ browser }) => {
+test('the author sees the update under My feedback, with no email; a question to them is emailed once (Outbox)', async ({ browser }) => {
   const page = await pageAs(browser, P.staff);
   await page.goto(TEST_PAGE + '?project=requests');
   await page.getByRole('button', { name: 'Give feedback' }).first().click();
@@ -73,17 +74,22 @@ test('the author sees the update under My feedback and gets one email (Outbox)',
   await expect(item.getByText('In review')).toBeVisible();
   await item.click();
   await expect(panel.getByText('Thanks, we can reproduce it.')).toBeVisible();
+  // A status change and a reply need nothing from Cy: in the app only (the email rule).
+  const mine = (m) => m.to_email === P.staff && m.text.includes(MESSAGE.slice(0, 40));
+  expect((await outbox()).filter(mine).length).toBe(0);
 
-  // Sent in the background after the admin's change: wait for it.
-  // Only this item's emails (other specs, e.g. decisions.spec.mjs, email Cy about other items).
-  const mine = (m) => m.to_email === P.staff && m.subject.includes(`#${itemId}`);
-  await expect.poll(async () => (await outbox()).filter(mine).length).toBeGreaterThan(0);
-  const mails = (await outbox()).filter(mine);
-  // One email per item per hour: the status change (and the reply, if it was already there) in one email.
-  expect(mails.length).toBe(1);
-  expect([`Your feedback #${itemId} is now In review`, `Updates on your feedback #${itemId}`]).toContain(mails[0].subject);
-  expect(mails[0].text).toContain('Status: New → In review');
-  expect(mails[0].text).toContain('Email me about my feedback');
+  // A question does: emailed right away, with why, the button and the settings link.
+  const ben = await pageAs(browser, P.admin);
+  expect((await call(ben, 'POST', `feedback/${itemId}/comments`, { body: 'Which browser were you using?', kind: 'question' })).status()).toBe(200);
+  await ben.context().close();
+  await expect.poll(async () => (await outbox()).filter(mine).length).toBe(1);
+  const mail = (await outbox()).find(mine);
+  expect(mail.subject.startsWith(`Please answer: a question about your feedback #${itemId} “E2E: the Approve button`)).toBe(true);
+  expect(mail.text).toContain('Which browser were you using?');
+  expect(mail.text).toContain("You're getting this because");
+  expect(mail.text).toMatch(/Email settings: https:\/\/staging-feedback\.overyondrdev\.com\/email/);
+  expect(mail.reply_to).toBe(P.admin);
+  expect(JSON.parse(mail.headers)['List-Unsubscribe']).toBe('<https://staging-feedback.overyondrdev.com/email>');
   await page.context().close();
 });
 
@@ -136,18 +142,34 @@ test('owner setting: staff see everyone’s feedback on a page, with names only,
   await dee.context().close();
 });
 
-test('the author turns off "Email me about my feedback"', async ({ browser }) => {
+test('Email settings in the widget: Asked to act locked on, Mentions off, a daily summary; the /email page shows the same', async ({ browser }) => {
   const page = await pageAs(browser, P.staff);
   await page.goto(TEST_PAGE + '?project=requests');
   await page.getByRole('button', { name: 'Give feedback' }).first().click();
   const panel = page.getByRole('dialog', { name: 'Yondr feedback' });
   await panel.getByRole('tab', { name: /My feedback/ }).click();
-  const box = panel.getByLabel(/Email me about my feedback/);
+  await expect(panel.getByRole('heading', { name: 'Email settings' })).toBeVisible();
+  const asks = panel.getByLabel(/Asked to act/);
+  await expect(asks).toBeChecked();
+  await expect(asks).toBeDisabled();
+  const box = panel.getByLabel(/^Mentions/);
   await expect(box).toBeChecked();
   await box.uncheck();
-  await expect(page.getByText('No more emails about your feedback')).toBeVisible();
+  await expect(page.getByText('No more mention emails')).toBeVisible();
+  await panel.getByLabel(/Daily summary/).selectOption('16:00');
+  await expect(page.getByText('Daily summary on, working days')).toBeVisible();
   const me = await (await call(page, 'GET', 'me')).json();
   expect(me.email_me).toBe(false);
+  expect(me.email_settings).toMatchObject({ mentions: false, summary: '16:00', asks: true });
+  await page.goto('/email');
+  await expect(page.getByRole('heading', { name: 'Email settings' })).toBeVisible();
+  await expect(page.getByLabel(/Mentions/)).not.toBeChecked();
+  await expect(page.getByLabel(/Daily summary/)).toHaveValue('16:00');
+  await expect(page.getByLabel(/Asked to act/)).toBeDisabled();
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= 375)).toBe(true);
+  await page.getByLabel(/Daily summary/).selectOption('');
+  await expect(page.getByText('Saved.')).toBeVisible();
   await page.context().close();
 });
 

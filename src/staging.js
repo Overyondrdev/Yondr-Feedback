@@ -109,17 +109,21 @@ export async function stagingTables(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS staging_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_email TEXT NOT NULL, subject TEXT NOT NULL,
       text TEXT NOT NULL, created_at TEXT NOT NULL)`),
   ]);
+  // Added for the email rule (20 Dec 2026): the headers (List-Unsubscribe) and Reply-To each email would carry.
+  for (const col of ['headers', 'reply_to', 'html']) {
+    try { await env.DB.prepare(`ALTER TABLE staging_outbox ADD COLUMN ${col} TEXT`).run(); } catch (e) { if (!/duplicate column/i.test(String(e && e.message))) throw e; }
+  }
   tablesReady = true;
 }
 /** For tests: forget that the staging tables exist. */
 export function resetStagingCache() { tablesReady = false; }
 
 /** Staging's "email": kept in the Outbox table, shown at /__staging/outbox. Called by src/notify.js on staging only. */
-export async function outboxSend(env, { to, subject, text }) {
+export async function outboxSend(env, { to, subject, text, html, headers, replyTo }) {
   if (!isStaging(env)) throw new Error('the outbox exists on staging only');
   await stagingTables(env);
-  await env.DB.prepare('INSERT INTO staging_outbox (to_email, subject, text, created_at) VALUES (?, ?, ?, ?)')
-    .bind(to, subject, text, new Date().toISOString()).run();
+  await env.DB.prepare('INSERT INTO staging_outbox (to_email, subject, text, created_at, headers, reply_to, html) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .bind(to, subject, text, new Date().toISOString(), headers ? JSON.stringify(headers) : null, replyTo || null, html || null).run();
 }
 
 // ------------------------------------------------------------------ reset and seed
@@ -440,6 +444,15 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
     if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
     return json(r.body, r.status);
   }
+  // Send what is waiting as if it were `minutes` later (mentions wait 10 minutes; the hour per item): the e2e tests can't
+  // wait. Same code as the real flush (src/notify.js flushNotices); CI key only.
+  if (path === '/__staging/flush' && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b = await body();
+    const minutes = Math.max(0, Math.min(24 * 60, Number(b.minutes) || 0));
+    const { flushNotices } = await import('./notify.js');
+    return json(await flushNotices(env, { nowMs: Date.now() + minutes * 60_000 }));
+  }
   if (path === '/__staging/outbox.json' && method === 'GET') {
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
     const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
@@ -466,8 +479,8 @@ ${url.searchParams.get('annotate') === '1' ? sampleFlyer() : '<p class="muted"><
   }
   if (path === '/__staging/outbox' && method === 'GET') {
     const { results } = await env.DB.prepare('SELECT * FROM staging_outbox ORDER BY id DESC LIMIT 100').all();
-    return page('Outbox', `<h1>Outbox</h1><p>Emails the tool would have sent to authors (newest first). On staging nothing is emailed.</p>
-${results.length ? results.map((m) => `<div class="card"><strong>${esc(m.subject)}</strong><div class="muted">To ${esc(m.to_email)} · ${esc(m.created_at.replace('T', ' ').slice(0, 16))} UTC</div><pre>${esc(m.text)}</pre></div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
+    return page('Outbox', `<h1>Outbox</h1><p>Emails the tool would have sent (newest first). On staging nothing is emailed.</p>
+${results.length ? results.map((m) => `<div class="card"><strong>${esc(m.subject)}</strong><div class="muted">To ${esc(m.to_email)} · ${esc(m.created_at.replace('T', ' ').slice(0, 16))} UTC${m.reply_to ? ` · Reply-To ${esc(m.reply_to)}` : ''}</div><pre>${esc(m.text)}</pre>${m.headers ? `<div class="muted">${esc(m.headers)}</div>` : ''}</div>`).join('') : '<p class="muted">Nothing yet.</p>'}`);
   }
 
   const owner = await realOwner(request, env);

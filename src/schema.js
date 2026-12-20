@@ -10,7 +10,7 @@ import { sleep } from './resilience.js';
 // stored version decides whether an isolate runs the DDL. It only ever goes up (a rollback never lowers it).
 import { TOUR_TABLE } from './tour.js';
 
-export const SCHEMA_VERSION = 2; // 2: tour_progress (13 Dec 2026)
+export const SCHEMA_VERSION = 3; // 2: tour_progress (13 Dec 2026); 3: the email rule (email_asks, notify_prefs columns; 20 Dec 2026)
 
 export const SCHEMA = [
   // One row per key; schema_version = the SCHEMA_VERSION last applied in full.
@@ -132,8 +132,10 @@ export const SCHEMA = [
     email_me INTEGER NOT NULL DEFAULT 1,
     updated_at TEXT NOT NULL
   )`,
-  // News for an item's author (a reply or a status change), sent as at most one email per item per hour
-  // (src/notify.js). outcome: sent | off (they turned emails off) | gone (item deleted) | failed | expired.
+  // News for one person about one item (src/notify.js, the email rule): kind status | comment (detail.question = an
+  // ask) | mention | assigned | overdue. Pending while sent_at IS NULL (outcome NULL, or 'summary' = waiting for the
+  // person's daily summary). outcome: sent | bell (in the app only) | summary | off | gone (item deleted) | failed |
+  // expired.
   `CREATE TABLE IF NOT EXISTS author_notices (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     feedback_id INTEGER NOT NULL,
@@ -214,6 +216,25 @@ export const SCHEMA = [
   )`,
   // The admin dashboard's tour: which version each person has seen (src/tour.js, handbook 13 "Tours").
   TOUR_TABLE,
+  // The email rule (handbook 06 "Emails to people", 20 Dec 2026; src/notify.js): every ask put to someone (a question
+  // to an item's author, a comment assigned to someone, a named reviewer on a round), so it is emailed once (UNIQUE) and
+  // reminded at most twice (after 2 and 5 working days), then shown as overdue. done_at: answered, decided, closed or
+  // gone. Never deleted.
+  `CREATE TABLE IF NOT EXISTS email_asks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,                  -- question | assigned | review
+    ref TEXT NOT NULL,                   -- question:<item>:<comment> | assigned:<item> | review:<round>
+    feedback_id INTEGER,
+    round_id INTEGER,
+    recipient TEXT NOT NULL,
+    asker TEXT,
+    asked_at TEXT NOT NULL,
+    reminders INTEGER NOT NULL DEFAULT 0,
+    reminded_at TEXT,
+    overdue_at TEXT,
+    done_at TEXT,
+    UNIQUE (ref, recipient)
+  )`,
 ];
 
 // Columns added after the first release (2026-11, universal feedback tool). SQLite has no ADD COLUMN IF NOT EXISTS,
@@ -277,6 +298,14 @@ export const ADDED_COLUMNS = [
   // (digest = 1), sent at most once a day (digest_sent_at).
   ['notify_prefs', 'digest', 'INTEGER'],
   ['notify_prefs', 'digest_sent_at', 'TEXT'],
+  // The email rule (20 Dec 2026, src/notify.js prefsFor): the Email settings panel.
+  //   mentions         1 / 0; NULL = not chosen yet: follows the older email_me (on unless it was turned off)
+  //   summary_at       the daily summary's time, 'HH:MM' Eastern, or '' = off; NULL = not chosen yet: follows the
+  //                    older digest (digest = 1 → 09:00, else off)
+  //   summary_sent_on  the Eastern date (YYYY-MM-DD) of the last daily summary
+  ['notify_prefs', 'mentions', 'INTEGER'],
+  ['notify_prefs', 'summary_at', 'TEXT'],
+  ['notify_prefs', 'summary_sent_on', 'TEXT'],
 ];
 
 // Run after the columns exist.
@@ -285,6 +314,8 @@ export const AFTER = [
   `CREATE INDEX IF NOT EXISTS feedback_asset ON feedback(project, asset)`,
   `CREATE INDEX IF NOT EXISTS feedback_remind ON feedback(status, remind_on)`,
   `CREATE INDEX IF NOT EXISTS round_reviewers_email ON round_reviewers(email, decision)`,
+  `CREATE INDEX IF NOT EXISTS email_asks_open ON email_asks(done_at, overdue_at, asked_at)`,
+  `CREATE INDEX IF NOT EXISTS author_notices_recipient ON author_notices(recipient, kind, sent_at)`,
   // Backfill: before `project` existed, `site` (v1 | v2 | portal) said which website the feedback was about.
   // Also catches rows the old website Worker writes during the switch-over.
   `UPDATE feedback SET project = site WHERE project IS NULL`,
