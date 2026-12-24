@@ -293,7 +293,8 @@
   var itemsSeq = 0;
   function loadItems() { var n = ++itemsSeq; return api(query()).then(function (d) { if (n === itemsSeq) S.items = d.items; }); }
   function loadAll() {
-    return Promise.all([loadItems(), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
+    S.all = null;
+    return Promise.all([loadItems(), loadAllItems().catch(function () { S.all = null; }), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
       api('admins').then(function (d) { S.admins = d.admins; }), loadErrors(),
       api('settings').then(function (d) { S.settings = d; }).catch(function () { S.settings = null; })]).then(function () { S.lastSync = new Date(); });
   }
@@ -454,13 +455,15 @@
     var st = S.stats;
     var open = Object.keys(st.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + st.byStatus[k]; }, 0);
     var week = st.byDay.filter(function (d) { return (Date.now() - new Date(d.k).getTime()) < 7 * 864e5; }).reduce(function (a, d) { return a + d.n; }, 0);
-    var urgent = S.items.filter(function (i) { return i.priority === 'critical' || i.priority === 'high'; }).length;
+    // High / critical open: from the whole list (not the inbox's current filter), open only, as the label says.
+    var urgent = S.all ? S.all.filter(function (i) { return (i.priority === 'critical' || i.priority === 'high') && CLOSED.indexOf(i.status) < 0; }).length
+      : S.items.filter(function (i) { return i.priority === 'critical' || i.priority === 'high'; }).length;
     mainEl.appendChild(head('Overview', 'Everything the team has said about the Yondr website and tools, in one place.', [
       h('a', { class: 'btn', href: API + 'export.csv', html: ICONS.download + ' Export CSV' }),
     ]));
     mainEl.appendChild(h('div', { class: 'grid kpis' }, [
-      kpi(st.total, 'Total feedback', true), kpi(open, 'Open'), kpi(week, 'Last 7 days'), kpi(urgent, 'High / critical open'),
-      kpi(st.people.length, 'Contributors'), kpi(st.comments, 'Comments'),
+      kpi(st.total, 'Total feedback', true, 'total'), kpi(open, 'Open', false, 'open'), kpi(week, 'Last 7 days', false, 'week'), kpi(urgent, 'High / critical open', false, 'urgent'),
+      kpi(st.people.length, 'Contributors', false, 'people'), kpi(st.comments, 'Comments', false, 'comments'),
     ]));
     if (!st.total) {
       mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'No feedback yet' }),
@@ -517,7 +520,71 @@
       h('div', { class: 'card' }, [h('h2', { text: 'Latest activity' }), feed]),
     ]));
   }
-  function kpi(v, k, accent) { return h('div', { class: 'card kpi' + (accent ? ' accent' : '') }, [h('div', { class: 'v', text: String(v || 0) }), h('div', { class: 'k', text: k })]); }
+  // Each stat opens what it counts in a dialog (owner, 24 Dec 2026: "the stat blocks at the top of the page should open
+  // what they are referencing in a modal"). Choosing an item opens it as everywhere else.
+  function kpi(v, k, accent, kind) {
+    return h('button', { class: 'card kpi' + (accent ? ' accent' : ''), type: 'button', 'aria-haspopup': 'dialog', 'aria-label': k + ': ' + (v || 0) + '. Show them', onclick: function () { kpiModal(kind, k); } },
+      [h('span', { class: 'v', text: String(v || 0) }), h('span', { class: 'k', text: k })]);
+  }
+  function loadAllItems() { return api('feedback?scope=all&sort=new&limit=500').then(function (d) { S.all = d.items; return S.all; }); }
+  var KPI_PICK = {
+    total: { intro: 'All feedback, newest first.', pick: function (l) { return l; } },
+    open: { intro: 'Feedback not yet closed, newest first.', pick: function (l) { return l.filter(function (i) { return CLOSED.indexOf(i.status) < 0; }); } },
+    week: { intro: 'Feedback sent in the last 7 days.', pick: function (l) { return l.filter(function (i) { return Date.now() - new Date(i.created_at).getTime() < 7 * 864e5; }); } },
+    urgent: { intro: 'Open feedback marked high or critical, most urgent first.', pick: function (l) { return l.filter(function (i) { return (i.priority === 'critical' || i.priority === 'high') && CLOSED.indexOf(i.status) < 0; }).sort(function (a, b) { return (a.priority === 'critical' ? 0 : 1) - (b.priority === 'critical' ? 0 : 1); }); } },
+    comments: { intro: 'Feedback with replies, most discussed first.', pick: function (l) { return l.filter(function (i) { return i.comment_count > 0; }).sort(function (a, b) { return b.comment_count - a.comment_count; }); } },
+  };
+  function kpiModal(kind, label) {
+    var back = document.activeElement;
+    var body = h('div', { class: 'km-body' });
+    var dlg = h('dialog', { class: 'km', 'aria-labelledby': 'km-h' }, [
+      h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: label }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]),
+      body,
+    ]);
+    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    body.appendChild(h('p', { class: 'meta', text: 'Loading…' }));
+    var ready = S.all ? Promise.resolve(S.all) : loadAllItems();
+    ready.then(function (all) {
+      body.innerHTML = '';
+      if (kind === 'people') return peopleList(body, all, dlg);
+      var list = KPI_PICK[kind].pick(all);
+      itemsList(body, list, KPI_PICK[kind].intro, dlg);
+    }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
+  }
+  function itemsList(body, list, intro, dlg) {
+    var more = S.stats && S.stats.total > (S.all || []).length;
+    body.appendChild(h('p', { class: 'meta km-intro', text: intro + ' ' + list.length + ' item' + (list.length === 1 ? '' : 's') + (more ? ' (from the latest ' + S.all.length + ')' : '') + '.' }));
+    if (!list.length) { body.appendChild(h('p', { class: 'km-empty', text: 'Nothing here.' })); return; }
+    var ul = h('ul', { class: 'km-list' });
+    list.forEach(function (i) {
+      ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { dlg.close(); openItem(i.id); } }, [
+        h('span', { class: 'id', text: '#' + i.id }),
+        h('span', { class: 'km-main' }, [
+          h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) })]),
+          h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 160) }),
+        ]),
+        h('span', { class: 'km-n', title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count }),
+      ])]));
+    });
+    body.appendChild(ul);
+  }
+  function peopleList(body, all, dlg) {
+    var ppl = (S.stats && S.stats.people) || [];
+    body.appendChild(h('p', { class: 'meta km-intro', text: ppl.length + ' people have sent feedback. Choose one to see theirs.' }));
+    var ul = h('ul', { class: 'km-list' });
+    ppl.forEach(function (p) {
+      ul.appendChild(h('li', {}, [h('button', { class: 'km-it km-person', type: 'button', onclick: function () {
+        body.innerHTML = '';
+        body.appendChild(h('button', { class: 'btn ghost km-back', type: 'button', text: '← All contributors', onclick: function () { body.innerHTML = ''; peopleList(body, all, dlg); } }));
+        itemsList(body, all.filter(function (i) { return i.author_email === p.k; }), name(p.k) + '\u2019s feedback, newest first.', dlg);
+        var b = body.querySelector('.km-back'); if (b) b.focus();
+      } }, [avatar(p.k), h('span', { class: 'km-main' }, [h('b', { text: name(p.k) })]), h('span', { class: 'km-n', text: String(p.n) })])]));
+    });
+    body.appendChild(ul);
+  }
   function rows(obj, labels) {
     var total = Object.keys(obj).reduce(function (a, k) { return a + obj[k]; }, 0) || 1;
     var r = h('div', { class: 'rows' });
@@ -696,15 +763,47 @@
       .catch(function (e) { toast(e.message); })
       .then(function () { S.generating = false; renderMain(true); });
   }
-  function refs(ids) {
-    return h('div', { class: 'refs' }, (ids || []).map(function (id) { return h('button', { class: 'ref', type: 'button', text: '#' + id, onclick: function () { openItem(id); } }); }));
+  // A theme's items (owner, 24 Dec 2026: "the individual feedback buttons need to be more readable and designed better"):
+  // the first three as readable rows (number, what it says, status), then "See all n" in the items dialog.
+  function refs(ids, title) {
+    ids = ids || [];
+    if (!ids.length) return null;
+    var byId = {}; (S.all || []).forEach(function (i) { byId[i.id] = i; });
+    var ul = h('ul', { class: 'refs2' });
+    ids.slice(0, 3).forEach(function (id) {
+      var i = byId[id];
+      ul.appendChild(h('li', {}, [h('button', { class: 'ref2', type: 'button', onclick: function () { openItem(id); } }, [
+        h('span', { class: 'id', text: '#' + id }),
+        h('span', { class: 'txt', text: i ? clipWords(i.title || i.message, 90) : 'Open feedback #' + id }),
+        i ? statusPill(i.status) : null,
+      ])]));
+    });
+    return h('div', { class: 'refs-wrap' }, [
+      h('p', { class: 'refs-h', text: ids.length + ' item' + (ids.length === 1 ? '' : 's') }), ul,
+      ids.length > 3 ? h('button', { class: 'btn ghost refs-all', type: 'button', text: 'See all ' + ids.length, onclick: function () { idsModal(title || 'Theme', ids); } }) : null,
+    ]);
+  }
+  /** The items of a theme in the items dialog (the stat blocks' dialog). */
+  function idsModal(title, ids) {
+    var back = document.activeElement;
+    var body = h('div', { class: 'km-body' });
+    var dlg = h('dialog', { class: 'km', 'aria-labelledby': 'km-h' }, [
+      h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: title }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]), body]);
+    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    document.body.appendChild(dlg); dlg.showModal();
+    (S.all ? Promise.resolve(S.all) : loadAllItems()).then(function (all) {
+      var byId = {}; all.forEach(function (i) { byId[i.id] = i; });
+      var list = ids.map(function (id) { return byId[id]; }).filter(Boolean);
+      itemsList(body, list, 'The feedback in this theme.', dlg);
+    }).catch(function (e) { body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
   }
   function themeCard(t) {
     return h('div', { class: 'theme' }, [
       h('h3', {}, [t.title, h('span', { class: 'impact ' + (t.impact || 'low'), text: (t.impact || 'low') + ' impact' })]),
       h('p', { text: t.summary }),
       t.recommendation ? h('div', { class: 'rec' }, [h('b', { text: 'Recommendation: ' }), t.recommendation]) : null,
-      refs(t.item_ids),
+      refs(t.item_ids, t.title),
     ]);
   }
   function themes() {
@@ -724,8 +823,8 @@
     (c.themes || []).forEach(function (t) { th.appendChild(themeCard(t)); });
     mainEl.appendChild(th);
     mainEl.appendChild(h('div', { class: 'grid two' }, [
-      h('div', { class: 'card' }, [h('h2', { text: 'Quick wins' }), h('ul', { class: 'list-plain' }, (c.quick_wins || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids)]); }))]),
-      h('div', { class: 'card' }, [h('h2', { text: 'Open questions' }), h('ul', { class: 'list-plain' }, (c.open_questions || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids)]); }))]),
+      h('div', { class: 'card' }, [h('h2', { text: 'Quick wins' }), h('ul', { class: 'list-plain' }, (c.quick_wins || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids, clipWords(q.text, 60))]); }))]),
+      h('div', { class: 'card' }, [h('h2', { text: 'Open questions' }), h('ul', { class: 'list-plain' }, (c.open_questions || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids, clipWords(q.text, 60))]); }))]),
     ]));
   }
 
