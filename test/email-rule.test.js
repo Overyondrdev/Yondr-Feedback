@@ -1,6 +1,11 @@
 // The email rule (overyondr-website-v1 handbook 06 "Emails to people"; src/notify.js, README "Emails to people"): one
 // test per rule, through the Worker's fetch handler with an in-memory D1 and a fake Resend.
-import test, { beforeEach } from 'node:test';
+import test, { beforeEach, mock } from 'node:test';
+
+// One fixed moment for every test here (24 Dec 2026: the rules depend on the time of day and the weekday, and sends also
+// run during requests at "now", so these tests failed in the evening, Eastern time). Tuesday 15 Dec 2026, 08:00 Eastern:
+// before the 9:00 slot and the 10:00 roundups. The clock moves only when a test says so.
+mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T13:00:00Z') });
 import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { resetSchemaCache } from '../src/schema.js';
@@ -312,7 +317,13 @@ function mondayAt(hour, days = 0, fromMs = Date.now()) {
   while (eastern(ms).weekday !== 1) ms = workingAt(hour, ms + 3_600_000);
   return ms + days * 86_400_000;
 }
-const backdate = (ms) => env.DB.sqlite.prepare('UPDATE author_notices SET created_at = ? WHERE sent_at IS NULL').run(new Date(ms).toISOString());
+// Pretend what is waiting happened at `ms`: the notices and the asks made just now (their reminders count working days
+// from asked_at), so a test pinned to a coming Monday doesn't depend on today's weekday (24 Dec 2026).
+const backdate = (ms) => {
+  const at = new Date(ms).toISOString();
+  env.DB.sqlite.prepare('UPDATE author_notices SET created_at = ? WHERE sent_at IS NULL').run(at);
+  env.DB.sqlite.prepare('UPDATE email_asks SET asked_at = ? WHERE done_at IS NULL AND reminders = 0').run(at);
+};
 const setMe = (as, body) => call('me', { method: 'PATCH', as, body });
 
 test('pure: roundup timing (daily, weekly, working days) and the twice-a-day slots', () => {
@@ -332,6 +343,8 @@ test('pure: roundup timing (daily, weekly, working days) and the twice-a-day slo
   assert.equal(askSlot(mon - 3_600_000), null, '8:00');
   assert.equal(askSlot(mon), `${eastern(mon).date} 09`);
   assert.equal(askSlot(mon + 5 * 3_600_000), `${eastern(mon).date} 14`);
+  assert.equal(askSlot(mon + 1 * 3_600_000), null, '10:00: between slots, waits for 14:00');
+  assert.equal(askSlot(mon + 6 * 3_600_000), null, '15:00: after the 14:00 hour, waits for the next 9:00');
   assert.equal(askSlot(mon - 2 * 86_400_000), null, 'Saturday');
   assert.equal(cleanPrefs({ mentions: true }).change.mentions_mode, 'now');
   assert.ok(cleanPrefs({ asks: 'off' }).error);

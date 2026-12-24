@@ -624,7 +624,7 @@ only when a roundup is picked. **Subscribe** = turning a kind (or a roundup) on 
 
 | Kind | Choices |
 | --- | --- |
-| **Asked to act** | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days: what waited comes together in one email; reminders come with those emails). Never off |
+| **Asked to act** | Email right away · Email twice a day (9:00 and 14:00 Eastern, working days: what waited comes together in one email in that hour, so an ask after 15:00 waits for the next 9:00; reminders come with those emails). Never off |
 | **Mentioned** | Email right away (after 10 minutes, bundled) · Hourly roundup (at most one mention email an hour, listing the mentions since the last) · Daily roundup · Weekly roundup · Off (the app only) |
 | **Everything else** | Off (the app only) · Daily roundup · Weekly roundup |
 | Roundups | **Roundup time** 8:00–18:00 Eastern (default 9:00), **Weekly on** a day (default Monday), **Only on working days** (default on; a weekend weekly roundup then comes on Monday). One email per person listing everything waiting for that roundup; never empty. A kind on a roundup gets no separate emails |
