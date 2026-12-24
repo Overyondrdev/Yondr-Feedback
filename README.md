@@ -510,6 +510,17 @@ Only **owners** may use it (admins and staff get 403). The usual rules apply (`@
 nobody changes their own role from Ops, and the last owner stays (409). Each change is in the activity log
 (`admin_added` / `admin_removed`) with `"via": "ops"` and the owner who made it.
 
+### Report & action plan (24 Dec 2026)
+- **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
+  contributor's feedback, the most discussed); choosing an item opens it.
+- A theme's items show as readable rows (number, what it says, status) with **See all n** in the same dialog.
+- **Report & plan** (`#report`): the AI summary now includes an ordered **action plan** (step, why, project, effort, the
+  items it answers). Admins **agree** to it or **suggest changes** in plain words (the plan is rewritten, every request
+  kept); `POST /api/summary/plan` `{ action: 'agree' }` / `{ action: 'revise', note }`, stored in the summary's content
+  (`plan`, `plan_state`), logged `plan_agreed` / `plan_revised`. The **full report** lists every open item grouped by
+  project, item (asset or page), project and item, or theme, sorted by priority, votes or newest. Once agreed: export
+  **directions for an agent** (.md, steps with every item and the rules, plus JSON) and/or a **report for people** (.html).
+
 ## Yondr Ops: auto-fix and critical alerts
 
 Every new item, and every change of **type** or **priority** (by an admin, or by the author while it is new), is

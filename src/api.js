@@ -767,8 +767,9 @@ Respond with ONLY valid JSON, no markdown, matching:
  "themes": [{"title": string, "summary": string (2-3 sentences), "impact": "high"|"medium"|"low", "recommendation": string, "item_ids": number[]}],
  "quick_wins": [{"text": string, "item_ids": number[]}],
  "open_questions": [{"text": string, "item_ids": number[]}],
- "sentiment": {${projects.map((p) => JSON.stringify(p) + ': string').join(', ')}} (one short read per project)}
-Order themes by impact. Use at most 8 themes. Only cite item ids that appear below.
+ "sentiment": {${projects.map((p) => JSON.stringify(p) + ': string').join(', ')}} (one short read per project),
+ "plan": [{"step": string (one concrete action), "why": string (one sentence), "project": string (one of the projects above), "effort": "small"|"medium"|"large", "item_ids": number[]}]}
+Order themes by impact. Use at most 8 themes. The plan is the order to do the work in (at most 10 steps, most valuable first); every step cites the item ids it answers (at least one). Only cite item ids that appear below.
 
 FEEDBACK:
 ${lines.join('\n')}`;
@@ -785,8 +786,65 @@ ${lines.join('\n')}`;
   } catch {
     return err(502, 'The AI summary could not be read. Please try again.');
   }
+  parsed.plan = cleanPlan(parsed.plan, results);
+  parsed.plan_state = { status: 'proposed', requests: [] };
   await env.DB.prepare('INSERT INTO summaries (created_at, created_by, item_count, content) VALUES (?, ?, ?, ?)')
     .bind(now(), user.email, results.length, JSON.stringify(parsed)).run();
+  return latestSummary(env);
+}
+
+// The action plan (owner, 24 Dec 2026: "be provided an action plan for what needs to be done. I can agree to the plan,
+// suggest modifications to the plan and then … export directions for an agent … and/or a report for humans"). It lives
+// in the summary's content: plan (the steps) and plan_state ({ status: proposed | agreed, agreed_by, agreed_at,
+// requests: [{ by, at, note }] }). Admins only, like the summary.
+const EFFORTS = ['small', 'medium', 'large'];
+export function cleanPlan(plan, items) {
+  const ids = new Set((items || []).map((f) => f.id));
+  return (Array.isArray(plan) ? plan : []).slice(0, 12).map((p) => ({
+    step: clip(p && p.step, 300), why: clip(p && p.why, 400), project: clip(p && p.project, 40) || null,
+    effort: EFFORTS.includes(p && p.effort) ? p.effort : 'medium',
+    item_ids: (Array.isArray(p && p.item_ids) ? p.item_ids : []).map(Number).filter((n) => ids.has(n)).slice(0, 80),
+  })).filter((p) => p.step);
+}
+async function summaryPlan(req, env, user) {
+  const b = await req.json().catch(() => ({}));
+  const s = await env.DB.prepare('SELECT * FROM summaries ORDER BY id DESC LIMIT 1').first();
+  if (!s) return err(404, 'Summarise the feedback first.');
+  const c = JSON.parse(s.content);
+  const st = c.plan_state || { status: 'proposed', requests: [] };
+  if (b.action === 'agree') {
+    if (!(c.plan || []).length) return err(400, 'There is no plan to agree to.');
+    Object.assign(st, { status: 'agreed', agreed_by: user.email, agreed_at: now() });
+  } else if (b.action === 'revise') {
+    const note = clip(b.note, 2000).trim();
+    if (!note) return err(400, 'Say what should change in the plan.');
+    if (!env.AI) return err(503, 'Workers AI is not configured.');
+    const { results } = await env.DB.prepare(
+      `SELECT id, COALESCE(project, site) AS project, asset, asset_label, path, type, priority, status, score, comment_count, title, message FROM feedback WHERE status NOT IN ${CLOSED_SQL} ORDER BY score DESC, created_at DESC LIMIT 150`).all();
+    const lines = results.map((f) => `#${f.id} [${f.project} ${f.asset ? 'asset ' + clip(f.asset_label || f.asset, 80) : f.path}] ${f.type}/${f.priority} votes:${f.score} — ${clip((f.title ? f.title + ': ' : '') + f.message, 300).replace(/\s+/g, ' ')}`);
+    const prompt = `You wrote this action plan for the Yondr team from their internal feedback:
+${JSON.stringify(c.plan || [])}
+The team lead asks for these changes:
+${[...(st.requests || []).map((r) => r.note), note].map((n, i) => `${i + 1}. ${n}`).join('\n')}
+Rewrite the plan to follow every request (the latest wins if they conflict). Respond with ONLY valid JSON, no markdown:
+{"plan": [{"step": string, "why": string, "project": string, "effort": "small"|"medium"|"large", "item_ids": number[]}]}
+At most 10 steps, in the order to do them; every step cites the item ids it answers (at least one). Only cite item ids that appear below.
+
+FEEDBACK:
+${lines.join('\n')}`;
+    const out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'user', content: prompt }], max_tokens: 1800, temperature: 0.2 });
+    const text = typeof out === 'string' ? out : out.response != null ? out.response : (out.choices && out.choices[0] && out.choices[0].message && out.choices[0].message.content) || '';
+    let parsed;
+    try { parsed = typeof text === 'object' ? text : JSON.parse(String(text).replace(/^[^{]*/, '').replace(/[^}]*$/, '')); } catch { return err(502, 'The revised plan could not be read. Please try again.'); }
+    const plan = cleanPlan(parsed.plan, results);
+    if (!plan.length) return err(502, 'The revised plan came back empty. Please try again.');
+    c.plan = plan;
+    Object.assign(st, { status: 'proposed', agreed_by: null, agreed_at: null });
+    st.requests = [...(st.requests || []), { by: user.email, at: now(), note }];
+  } else return err(400, 'Unknown action.');
+  c.plan_state = st;
+  await env.DB.prepare('UPDATE summaries SET content = ? WHERE id = ?').bind(JSON.stringify(c), s.id).run();
+  await log(env.DB, null, user.email, b.action === 'agree' ? 'plan_agreed' : 'plan_revised', { summary: s.id, steps: (c.plan || []).length });
   return latestSummary(env);
 }
 
@@ -911,6 +969,7 @@ async function route(request, env, url, user, ctx, role, seg) {
   }
   if (seg[0] === 'attachments' && seg[1] && m === 'GET') return attachment(seg[1], env, user, isAdmin, request);
   if (seg[0] === 'stats' && m === 'GET') return adminOnly(() => stats(env));
+  if (seg[0] === 'summary' && seg[1] === 'plan' && m === 'POST') return adminOnly(() => summaryPlan(request, env, user));
   if (seg[0] === 'summary') return adminOnly(() => (m === 'POST' ? summarize(env, user) : latestSummary(env)));
   if (seg[0] === 'admins') return adminOnly(() => admins(request, env, user, role));
   // Roles from Yondr Ops (owners only; ./ops-roles.js).

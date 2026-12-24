@@ -413,3 +413,28 @@ dialog.km::backdrop { background: rgba(18,33,10,.45); }
 .ref2 .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink, var(--g)); }
 .refs-all { margin-top: 8px; }
 .summary .ref2 { background: var(--card); color: var(--g); }
+
+/* Report & action plan (owner, 24 Dec 2026) */
+.plan-card { margin-bottom: 16px; }
+.plan-card h2 { display: flex; align-items: center; gap: 10px; }
+.plan-card.is-agreed { border-color: var(--g); }
+.plan { margin: 10px 0 0; padding-left: 22px; display: grid; gap: 16px; }
+.plan > li::marker { font-weight: 700; color: var(--g); }
+.plan-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.plan-h b { font-size: 16px; }
+.plan-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; margin-top: 18px; }
+.plan-change > summary { list-style: none; cursor: pointer; display: inline-flex; }
+.plan-change > summary::-webkit-details-marker { display: none; }
+.plan-form { display: grid; gap: 8px; margin-top: 10px; width: min(560px, 80vw); }
+.plan-reqs { margin-top: 12px; font-size: 14px; }
+.plan-reqs ul { margin: 6px 0 0; padding-left: 18px; }
+.plan-export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.plan-export .refs-h { margin: 0 6px 0 0; }
+.report-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 14px; }
+.report-bar .refs-h { margin: 0 2px 0 10px; }
+.report-bar .refs-h:first-child { margin-left: 0; }
+.report-groups { display: grid; gap: 10px; }
+.report-g { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+.report-g > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 4px 0; }
+.report-g > summary .n { margin-left: auto; font-weight: 700; color: var(--muted); }
+.report-g .km-list { margin: 8px 0 4px; }
