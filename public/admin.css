@@ -438,3 +438,17 @@ dialog.km::backdrop { background: rgba(18,33,10,.45); }
 .report-g > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 4px 0; }
 .report-g > summary .n { margin-left: auto; font-weight: 700; color: var(--muted); }
 .report-g .km-list { margin: 8px 0 4px; }
+
+/* Search and filters in the items dialog (owner, 24 Dec 2026) */
+.km-tools { position: sticky; top: 58px; z-index: 1; display: grid; gap: 8px; margin: 0 -22px 8px; padding: 6px 22px 10px; background: var(--paper, #fafbf7); border-bottom: 1px solid var(--line, #d3d6c8); }
+.km-search { display: flex; gap: 8px; align-items: center; }
+.km-q { flex: 1; min-width: 0; min-height: 42px; font-size: 15px; }
+.km-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.km-sel { width: auto; min-height: 36px; padding-top: 4px; padding-bottom: 4px; font-size: 13.5px; }
+.km-sortl { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 13px; color: var(--muted); }
+.km-sortl .km-sel { min-height: 42px; }
+.km-filters .km-sel { flex: 1 1 0; min-width: 0; }
+.km-count { margin: 4px 0 8px; font-size: 13px; color: var(--muted); }
+.km-n { gap: 10px; }
+.km-votes { font-weight: 700; color: var(--g); }
+@media (max-width: 640px) { .km-tools { top: 54px; } .km-search { flex-wrap: wrap; } .km-q { flex-basis: 100%; } .km-sortl { flex: 1; } .km-sortl .km-sel { flex: 1; } .km-filters { display: grid; grid-template-columns: 1fr 1fr; } }

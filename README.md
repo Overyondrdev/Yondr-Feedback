@@ -513,6 +513,9 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
 ### Report & action plan (24 Dec 2026)
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.
+  Each list has a **search box** (words, #number, person, page or asset) and **filters** that only offer what is in the
+  list, with counts (status incl. Open / Closed, project, type, priority) plus **Sort** (newest, most urgent, most agreed,
+  most discussed, oldest) and **Clear**. Theme "See all" lists use the same search and filters.
 - A theme's items show as readable rows (number, what it says, status) with **See all n** in the same dialog.
 - **Report & plan** (`#report`): the AI summary now includes an ordered **action plan** (step, why, project, effort, the
   items it answers). Admins **agree** to it or **suggest changes** in plain words (the plan is rewritten, every request
