@@ -293,7 +293,8 @@
   var itemsSeq = 0;
   function loadItems() { var n = ++itemsSeq; return api(query()).then(function (d) { if (n === itemsSeq) S.items = d.items; }); }
   function loadAll() {
-    return Promise.all([loadItems(), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
+    S.all = null;
+    return Promise.all([loadItems(), loadAllItems().catch(function () { S.all = null; }), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
       api('admins').then(function (d) { S.admins = d.admins; }), loadErrors(),
       api('settings').then(function (d) { S.settings = d; }).catch(function () { S.settings = null; })]).then(function () { S.lastSync = new Date(); });
   }
@@ -372,7 +373,7 @@
   // The sidebar (UI kit, handbook 13 "UI kit"): drawn once, then each view only redraws <main>. Same sections as
   // before; the Inbox count is the open items. The logo goes to the Dev Portal (all portals), the label to Overview.
   var mainEl, shell = null, navItems = null;
-  var VIEWS = [['overview', 'Overview', 'home'], ['inbox', 'Inbox', 'inbox'], ['board', 'Board', 'board'], ['themes', 'Themes & summary', 'sparkle'],
+  var VIEWS = [['overview', 'Overview', 'home'], ['inbox', 'Inbox', 'inbox'], ['board', 'Board', 'board'], ['themes', 'Themes & summary', 'sparkle'], ['report', 'Report & plan', 'file'],
     ['errors', 'Errors', 'pulse'], ['people', 'People & access', 'users']];
   function openCountNow() {
     return S.stats ? Object.keys(S.stats.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + S.stats.byStatus[k]; }, 0) : 0;
@@ -441,6 +442,7 @@
         case 'inbox': inbox(); break;
         case 'board': board(); break;
         case 'themes': themes(); break;
+        case 'report': report(); break;
         case 'errors': errors(); break;
         case 'people': people(); break;
         default: overview();
@@ -454,13 +456,15 @@
     var st = S.stats;
     var open = Object.keys(st.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + st.byStatus[k]; }, 0);
     var week = st.byDay.filter(function (d) { return (Date.now() - new Date(d.k).getTime()) < 7 * 864e5; }).reduce(function (a, d) { return a + d.n; }, 0);
-    var urgent = S.items.filter(function (i) { return i.priority === 'critical' || i.priority === 'high'; }).length;
+    // High / critical open: from the whole list (not the inbox's current filter), open only, as the label says.
+    var urgent = S.all ? S.all.filter(function (i) { return (i.priority === 'critical' || i.priority === 'high') && CLOSED.indexOf(i.status) < 0; }).length
+      : S.items.filter(function (i) { return i.priority === 'critical' || i.priority === 'high'; }).length;
     mainEl.appendChild(head('Overview', 'Everything the team has said about the Yondr website and tools, in one place.', [
       h('a', { class: 'btn', href: API + 'export.csv', html: ICONS.download + ' Export CSV' }),
     ]));
     mainEl.appendChild(h('div', { class: 'grid kpis' }, [
-      kpi(st.total, 'Total feedback', true), kpi(open, 'Open'), kpi(week, 'Last 7 days'), kpi(urgent, 'High / critical open'),
-      kpi(st.people.length, 'Contributors'), kpi(st.comments, 'Comments'),
+      kpi(st.total, 'Total feedback', true, 'total'), kpi(open, 'Open', false, 'open'), kpi(week, 'Last 7 days', false, 'week'), kpi(urgent, 'High / critical open', false, 'urgent'),
+      kpi(st.people.length, 'Contributors', false, 'people'), kpi(st.comments, 'Comments', false, 'comments'),
     ]));
     if (!st.total) {
       mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'No feedback yet' }),
@@ -479,7 +483,8 @@
       sumCard.appendChild(th);
       sumCard.appendChild(h('p', { class: 'meta', style: 'margin:14px 0 0' }, [
         'Based on ' + sum.item_count + ' open items · ' + ago(sum.created_at) + ' by ' + name(sum.created_by) + ' · ',
-        h('a', { href: '#themes', style: 'color:var(--l)', onclick: function (e) { e.preventDefault(); go('themes'); }, html: 'See all themes ' + ICONS.arrow }),
+        h('a', { href: '#themes', style: 'color:var(--l)', onclick: function (e) { e.preventDefault(); go('themes'); }, html: 'See all themes ' + ICONS.arrow }), ' · ',
+        h('a', { href: '#report', style: 'color:var(--l)', onclick: function (e) { e.preventDefault(); go('report'); }, html: 'Full report and action plan ' + ICONS.arrow }),
       ]));
     } else {
       sumCard.appendChild(h('p', { class: 'meta', text: 'Generate an AI summary to group feedback into themes, rank them by impact and suggest next steps.' }));
@@ -517,7 +522,71 @@
       h('div', { class: 'card' }, [h('h2', { text: 'Latest activity' }), feed]),
     ]));
   }
-  function kpi(v, k, accent) { return h('div', { class: 'card kpi' + (accent ? ' accent' : '') }, [h('div', { class: 'v', text: String(v || 0) }), h('div', { class: 'k', text: k })]); }
+  // Each stat opens what it counts in a dialog (owner, 24 Dec 2026: "the stat blocks at the top of the page should open
+  // what they are referencing in a modal"). Choosing an item opens it as everywhere else.
+  function kpi(v, k, accent, kind) {
+    return h('button', { class: 'card kpi' + (accent ? ' accent' : ''), type: 'button', 'aria-haspopup': 'dialog', 'aria-label': k + ': ' + (v || 0) + '. Show them', onclick: function () { kpiModal(kind, k); } },
+      [h('span', { class: 'v', text: String(v || 0) }), h('span', { class: 'k', text: k })]);
+  }
+  function loadAllItems() { return api('feedback?scope=all&sort=new&limit=500').then(function (d) { S.all = d.items; return S.all; }); }
+  var KPI_PICK = {
+    total: { intro: 'All feedback, newest first.', pick: function (l) { return l; } },
+    open: { intro: 'Feedback not yet closed, newest first.', pick: function (l) { return l.filter(function (i) { return CLOSED.indexOf(i.status) < 0; }); } },
+    week: { intro: 'Feedback sent in the last 7 days.', pick: function (l) { return l.filter(function (i) { return Date.now() - new Date(i.created_at).getTime() < 7 * 864e5; }); } },
+    urgent: { intro: 'Open feedback marked high or critical, most urgent first.', pick: function (l) { return l.filter(function (i) { return (i.priority === 'critical' || i.priority === 'high') && CLOSED.indexOf(i.status) < 0; }).sort(function (a, b) { return (a.priority === 'critical' ? 0 : 1) - (b.priority === 'critical' ? 0 : 1); }); } },
+    comments: { intro: 'Feedback with replies, most discussed first.', pick: function (l) { return l.filter(function (i) { return i.comment_count > 0; }).sort(function (a, b) { return b.comment_count - a.comment_count; }); } },
+  };
+  function kpiModal(kind, label) {
+    var back = document.activeElement;
+    var body = h('div', { class: 'km-body' });
+    var dlg = h('dialog', { class: 'km', 'aria-labelledby': 'km-h' }, [
+      h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: label }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]),
+      body,
+    ]);
+    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    document.body.appendChild(dlg);
+    dlg.showModal();
+    body.appendChild(h('p', { class: 'meta', text: 'Loading…' }));
+    var ready = S.all ? Promise.resolve(S.all) : loadAllItems();
+    ready.then(function (all) {
+      body.innerHTML = '';
+      if (kind === 'people') return peopleList(body, all, dlg);
+      var list = KPI_PICK[kind].pick(all);
+      itemsList(body, list, KPI_PICK[kind].intro, dlg);
+    }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
+  }
+  function itemsList(body, list, intro, dlg) {
+    var more = S.stats && S.stats.total > (S.all || []).length;
+    body.appendChild(h('p', { class: 'meta km-intro', text: intro + ' ' + list.length + ' item' + (list.length === 1 ? '' : 's') + (more ? ' (from the latest ' + S.all.length + ')' : '') + '.' }));
+    if (!list.length) { body.appendChild(h('p', { class: 'km-empty', text: 'Nothing here.' })); return; }
+    var ul = h('ul', { class: 'km-list' });
+    list.forEach(function (i) {
+      ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { dlg.close(); openItem(i.id); } }, [
+        h('span', { class: 'id', text: '#' + i.id }),
+        h('span', { class: 'km-main' }, [
+          h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) })]),
+          h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 160) }),
+        ]),
+        h('span', { class: 'km-n', title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count }),
+      ])]));
+    });
+    body.appendChild(ul);
+  }
+  function peopleList(body, all, dlg) {
+    var ppl = (S.stats && S.stats.people) || [];
+    body.appendChild(h('p', { class: 'meta km-intro', text: ppl.length + ' people have sent feedback. Choose one to see theirs.' }));
+    var ul = h('ul', { class: 'km-list' });
+    ppl.forEach(function (p) {
+      ul.appendChild(h('li', {}, [h('button', { class: 'km-it km-person', type: 'button', onclick: function () {
+        body.innerHTML = '';
+        body.appendChild(h('button', { class: 'btn ghost km-back', type: 'button', text: '← All contributors', onclick: function () { body.innerHTML = ''; peopleList(body, all, dlg); } }));
+        itemsList(body, all.filter(function (i) { return i.author_email === p.k; }), name(p.k) + '\u2019s feedback, newest first.', dlg);
+        var b = body.querySelector('.km-back'); if (b) b.focus();
+      } }, [avatar(p.k), h('span', { class: 'km-main' }, [h('b', { text: name(p.k) })]), h('span', { class: 'km-n', text: String(p.n) })])]));
+    });
+    body.appendChild(ul);
+  }
   function rows(obj, labels) {
     var total = Object.keys(obj).reduce(function (a, k) { return a + obj[k]; }, 0) || 1;
     var r = h('div', { class: 'rows' });
@@ -696,20 +765,181 @@
       .catch(function (e) { toast(e.message); })
       .then(function () { S.generating = false; renderMain(true); });
   }
-  function refs(ids) {
-    return h('div', { class: 'refs' }, (ids || []).map(function (id) { return h('button', { class: 'ref', type: 'button', text: '#' + id, onclick: function () { openItem(id); } }); }));
+  // A theme's items (owner, 24 Dec 2026: "the individual feedback buttons need to be more readable and designed better"):
+  // the first three as readable rows (number, what it says, status), then "See all n" in the items dialog.
+  function refs(ids, title) {
+    ids = ids || [];
+    if (!ids.length) return null;
+    var byId = {}; (S.all || []).forEach(function (i) { byId[i.id] = i; });
+    var ul = h('ul', { class: 'refs2' });
+    ids.slice(0, 3).forEach(function (id) {
+      var i = byId[id];
+      ul.appendChild(h('li', {}, [h('button', { class: 'ref2', type: 'button', onclick: function () { openItem(id); } }, [
+        h('span', { class: 'id', text: '#' + id }),
+        h('span', { class: 'txt', text: i ? clipWords(i.title || i.message, 90) : 'Open feedback #' + id }),
+        i ? statusPill(i.status) : null,
+      ])]));
+    });
+    return h('div', { class: 'refs-wrap' }, [
+      h('p', { class: 'refs-h', text: ids.length + ' item' + (ids.length === 1 ? '' : 's') }), ul,
+      ids.length > 3 ? h('button', { class: 'btn ghost refs-all', type: 'button', text: 'See all ' + ids.length, onclick: function () { idsModal(title || 'Theme', ids); } }) : null,
+    ]);
+  }
+  /** The items of a theme in the items dialog (the stat blocks' dialog). */
+  function idsModal(title, ids) {
+    var back = document.activeElement;
+    var body = h('div', { class: 'km-body' });
+    var dlg = h('dialog', { class: 'km', 'aria-labelledby': 'km-h' }, [
+      h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: title }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]), body]);
+    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    document.body.appendChild(dlg); dlg.showModal();
+    (S.all ? Promise.resolve(S.all) : loadAllItems()).then(function (all) {
+      var byId = {}; all.forEach(function (i) { byId[i.id] = i; });
+      var list = ids.map(function (id) { return byId[id]; }).filter(Boolean);
+      itemsList(body, list, 'The feedback in this theme.', dlg);
+    }).catch(function (e) { body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
   }
   function themeCard(t) {
     return h('div', { class: 'theme' }, [
       h('h3', {}, [t.title, h('span', { class: 'impact ' + (t.impact || 'low'), text: (t.impact || 'low') + ' impact' })]),
       h('p', { text: t.summary }),
       t.recommendation ? h('div', { class: 'rec' }, [h('b', { text: 'Recommendation: ' }), t.recommendation]) : null,
-      refs(t.item_ids),
+      refs(t.item_ids, t.title),
     ]);
   }
+  // ------------------------------------------------------------- report & action plan
+  // Owner, 24 Dec 2026: "once I use the AI to summarize the feedback I should have the ability to look at a full report,
+  // sort by item and/or project that's being commented on, and be provided an action plan … agree to the plan, suggest
+  // modifications … export directions for an agent to fix it and or a report for humans". The plan and its state live
+  // in the summary (src/api.js summaryPlan); the report groups every open item; the exports are built here.
+  var REPORT = { group: 'project', sort: 'priority', busy: false };
+  var PRIO_RANK = { critical: 0, high: 1, normal: 2, low: 3 };
+  function openItems() { return (S.all || S.items || []).filter(function (i) { return CLOSED.indexOf(i.status) < 0; }); }
+  function itemKey(i) { return i.asset ? (i.asset_label || i.asset) : (i.path || '/'); }
+  function sortItems(list) {
+    var by = { priority: function (a, b) { return (PRIO_RANK[a.priority] - PRIO_RANK[b.priority]) || b.score - a.score; }, votes: function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; }, newest: function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); } }[REPORT.sort];
+    return list.slice().sort(by);
+  }
+  /** Groups for the report: by project, by the item commented on (an asset or a page), by both, or by theme. */
+  function reportGroups(list) {
+    var c = (S.summary && S.summary.content) || {};
+    var m = {}; var order = [];
+    var put = function (k, label, i) { if (!m[k]) { m[k] = { label: label, items: [] }; order.push(k); } m[k].items.push(i); };
+    list.forEach(function (i) {
+      var proj = projectName(projectOf(i));
+      if (REPORT.group === 'project') put('p:' + projectOf(i), proj, i);
+      else if (REPORT.group === 'item') put('i:' + projectOf(i) + ':' + itemKey(i), itemKey(i) + ' · ' + proj, i);
+      else if (REPORT.group === 'both') put('b:' + projectOf(i) + ':' + itemKey(i), proj + ' › ' + itemKey(i), i);
+      else {
+        var t = (c.themes || []).filter(function (th) { return (th.item_ids || []).indexOf(i.id) >= 0; })[0];
+        put('t:' + (t ? t.title : '~'), t ? t.title : 'Not in a theme', i);
+      }
+    });
+    return order.map(function (k) { return { label: m[k].label, items: sortItems(m[k].items) }; }).sort(function (a, b) { return b.items.length - a.items.length; });
+  }
+  function planAction(body) {
+    REPORT.busy = true; renderMain(true);
+    return api('summary/plan', { method: 'POST', body: body }).then(function (d) { S.summary = d.summary; toast(body.action === 'agree' ? 'Plan agreed' : 'Plan updated'); })
+      .catch(function (e) { toast(e.message); }).then(function () { REPORT.busy = false; renderMain(true); });
+  }
+  function report() {
+    var sum = S.summary;
+    mainEl.appendChild(head('Report & action plan', 'Every open item, grouped the way you need, and the plan to work through it.', []));
+    if (!sum) { mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'Summarise first' }), h('p', { text: 'The report and the plan come from an AI summary of the open feedback.' }), h('button', { class: 'btn primary', type: 'button', html: ICONS.spark + ' Generate summary', onclick: function () { go('themes'); generate(); } })])); return; }
+    var c = sum.content; var plan = c.plan || []; var st = c.plan_state || { status: 'proposed', requests: [] };
+    var agreed = st.status === 'agreed';
+    // The plan
+    var steps = h('ol', { class: 'plan' });
+    plan.forEach(function (p) {
+      steps.appendChild(h('li', {}, [h('div', { class: 'plan-h' }, [h('b', { text: p.step }), h('span', { class: 'pill', text: p.effort + ' effort' }), p.project ? h('span', { class: 'pill site', text: projectName(p.project) }) : null]),
+        p.why ? h('p', { class: 'meta', text: p.why }) : null, refs(p.item_ids, p.step)]));
+    });
+    var note = h('textarea', { class: 'input', rows: '3', placeholder: 'e.g. Do the mobile menu first; leave the ad library for January.', 'aria-label': 'What should change in the plan' });
+    var planCard = h('div', { class: 'card plan-card' + (agreed ? ' is-agreed' : '') }, [
+      h('h2', {}, ['Action plan', h('span', { class: 'pill ' + (agreed ? 's-done' : 's-new'), text: agreed ? 'Agreed' : 'Proposed' })]),
+      agreed ? h('p', { class: 'meta', text: 'Agreed by ' + name(st.agreed_by) + ' · ' + ago(st.agreed_at) + '.' }) : h('p', { class: 'meta', text: 'Read it through, then agree to it or say what should change.' }),
+      plan.length ? steps : h('p', { class: 'meta', text: 'This summary has no plan (it was made before plans). Generate a new summary.' }),
+      (st.requests || []).length ? h('details', { class: 'plan-reqs' }, [h('summary', { text: 'Changes asked for (' + st.requests.length + ')' }), h('ul', {}, st.requests.map(function (r) { return h('li', {}, [h('b', { text: name(r.by) }), ' · ' + ago(r.at) + ': ', r.note]); }))]) : null,
+      plan.length ? h('div', { class: 'plan-acts' }, [
+        !agreed ? h('button', { class: 'btn primary', type: 'button', disabled: REPORT.busy, text: 'Agree to the plan', onclick: function () { planAction({ action: 'agree' }); } }) : null,
+        h('details', { class: 'plan-change' }, [h('summary', { class: 'btn', text: agreed ? 'Change the plan' : 'Suggest changes' }), h('div', { class: 'plan-form' }, [note,
+          h('button', { class: 'btn', type: 'button', disabled: REPORT.busy, text: REPORT.busy ? 'Rewriting the plan…' : 'Rewrite the plan', onclick: function () { if (!note.value.trim()) { note.focus(); return; } planAction({ action: 'revise', note: note.value }); } })])]),
+      ]) : null,
+      h('div', { class: 'plan-export' }, [h('p', { class: 'refs-h', text: 'Export' }),
+        h('button', { class: 'btn', type: 'button', disabled: !agreed, html: ICONS.download + ' Directions for an agent (.md)', onclick: function () { exportPlan('agent'); } }),
+        h('button', { class: 'btn', type: 'button', disabled: !agreed, html: ICONS.download + ' Report for people (.html)', onclick: function () { exportPlan('people'); } }),
+        h('button', { class: 'btn', type: 'button', disabled: !agreed, html: ICONS.download + ' Both', onclick: function () { exportPlan('agent'); setTimeout(function () { exportPlan('people'); }, 400); } }),
+        !agreed ? h('p', { class: 'meta', text: 'Agree to the plan to export it.' }) : null]),
+    ]);
+    mainEl.appendChild(planCard);
+    // The full report
+    var items = openItems();
+    var opt = function (k, v, l) { return h('button', { type: 'button', class: 'chip', 'aria-pressed': String(REPORT[k] === v), text: l, onclick: function () { REPORT[k] = v; renderMain(true); } }); };
+    mainEl.appendChild(h('div', { class: 'card' }, [
+      h('h2', { text: 'Full report · ' + items.length + ' open item' + (items.length === 1 ? '' : 's') }),
+      h('div', { class: 'report-bar' }, [h('span', { class: 'refs-h', text: 'Group by' }), opt('group', 'project', 'Project'), opt('group', 'item', 'Item'), opt('group', 'both', 'Project and item'), opt('group', 'theme', 'Theme'),
+        h('span', { class: 'refs-h', text: 'Sort by' }), opt('sort', 'priority', 'Priority'), opt('sort', 'votes', 'Votes'), opt('sort', 'newest', 'Newest')]),
+      h('div', { class: 'report-groups' }, reportGroups(items).map(function (g) {
+        return h('details', { class: 'report-g', open: true }, [h('summary', {}, [h('b', { text: g.label }), h('span', { class: 'n', text: String(g.items.length) })]),
+          h('ul', { class: 'km-list' }, g.items.map(function (i) {
+            return h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { openItem(i.id); } }, [h('span', { class: 'id', text: '#' + i.id }),
+              h('span', { class: 'km-main' }, [h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), h('span', { class: 'by', text: itemKey(i) + ' · ' + name(i.author_email) + ' · ' + ago(i.created_at) })]),
+                h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 200) })]),
+              h('span', { class: 'km-n', title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score })])]);
+          }))]);
+      })),
+    ]));
+  }
+  // ---- the exports (built here, saved as files)
+  var escH = function (t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (ch) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]; }); };
+  function byIdMap() { var m = {}; (S.all || S.items || []).forEach(function (i) { m[i.id] = i; }); return m; }
+  function saveText(text, name2, type) {
+    var url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+    var a = h('a', { href: url, download: name2 }); document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+  }
+  function exportPlan(kind) {
+    var c = S.summary.content; var st = c.plan_state || {}; var m = byIdMap(); var day = new Date().toISOString().slice(0, 10);
+    var where = function (i) { return projectName(projectOf(i)) + ' · ' + (i.asset ? 'asset ' + itemKey(i) : 'page ' + (i.path || '/')) + (i.url ? ' (' + i.url + ')' : ''); };
+    if (kind === 'agent') {
+      var L = ['# Directions: work through the agreed feedback plan', '',
+        '- From the Yondr feedback tool (' + location.origin + '/admin), exported ' + day + '.',
+        '- Plan agreed by ' + name(st.agreed_by) + ' on ' + String(st.agreed_at || '').slice(0, 10) + '. Summary: ' + (c.headline || ''), '',
+        '## How to work', '',
+        '1. Do the steps in order. Each step lists the feedback items it answers: read every one before changing anything.',
+        '2. Work in the right repository for each project (v1 → overyondr-website-v1, v2 → overyondr-website-v2, portal tools → their own repositories); follow that repository\'s CLAUDE.md and ship rules.',
+        '3. Keep the Yondr brand and the platform rules. Never invent statistics, quotes or claims.',
+        '4. When a step is done, reply on each item it covers in the feedback tool (or list them in your pull request) so the team can resolve them.',
+        '5. If a step is unclear or an item contradicts the plan, stop and ask rather than guessing.', '', '## Steps'];
+      (c.plan || []).forEach(function (p, n) {
+        L.push('', '### ' + (n + 1) + '. ' + p.step, '', '- Why: ' + (p.why || '—'), '- Project: ' + (p.project ? projectName(p.project) : '—') + ' · effort: ' + p.effort, '- Items:');
+        (p.item_ids || []).forEach(function (id) { var i = m[id]; L.push(i ? '  - #' + id + ' (' + i.type + ', ' + i.priority + ', votes ' + i.score + ') ' + where(i) + ': ' + String(i.title ? i.title + ': ' : '') + String(i.message || '').replace(/\s+/g, ' ') : '  - #' + id); });
+      });
+      if ((st.requests || []).length) { L.push('', '## What the team asked to change (already reflected in the steps)', ''); st.requests.forEach(function (r) { L.push('- ' + r.note.replace(/\s+/g, ' ')); }); }
+      L.push('', '## The same, as JSON', '', '```json', JSON.stringify({ exported: day, agreed_by: name(st.agreed_by), agreed_at: st.agreed_at || null, headline: c.headline || null,
+        plan: (c.plan || []).map(function (p) { return { step: p.step, why: p.why, project: p.project, effort: p.effort, items: (p.item_ids || []).map(function (id) { var i = m[id]; return i ? { id: id, project: projectOf(i), asset: i.asset || null, path: i.path || null, url: i.url || null, type: i.type, priority: i.priority, status: i.status, votes: i.score, text: (i.title ? i.title + ': ' : '') + i.message } : { id: id }; }) }; }) }, null, 2), '```', '');
+      saveText(L.join('\n'), 'feedback-plan-for-agent-' + day + '.md', 'text/markdown');
+    } else {
+      var steps = (c.plan || []).map(function (p, n) {
+        return '<li><h3>' + (n + 1) + '. ' + escH(p.step) + '</h3><p class="muted">' + escH(p.why) + ' · ' + escH(p.project ? projectName(p.project) : '') + ' · ' + escH(p.effort) + ' effort</p><ul>' +
+          (p.item_ids || []).map(function (id) { var i = m[id]; return '<li><b>#' + id + '</b> ' + (i ? escH(clipWords(i.title || i.message, 220)) + ' <span class="muted">(' + escH(where(i)) + ', ' + escH(PRIORITY[i.priority] || i.priority) + ' priority, ' + i.score + ' votes)</span>' : '') + '</li>'; }).join('') + '</ul></li>';
+      }).join('');
+      var themes2 = (c.themes || []).map(function (t) { return '<li><b>' + escH(t.title) + '</b> <span class="muted">(' + escH(t.impact) + ' impact, ' + (t.item_ids || []).length + ' items)</span><br>' + escH(t.summary) + '</li>'; }).join('');
+      var groups = {}; openItems().forEach(function (i) { var k = projectName(projectOf(i)); (groups[k] = groups[k] || []).push(i); });
+      var byProj = Object.keys(groups).map(function (k) { return '<h3>' + escH(k) + ' · ' + groups[k].length + '</h3><ul>' + sortItems(groups[k]).map(function (i) { return '<li><b>#' + i.id + '</b> ' + escH(clipWords(i.title || i.message, 200)) + ' <span class="muted">' + escH(itemKey(i)) + '</span></li>'; }).join('') + '</ul>'; }).join('');
+      var html2 = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Feedback plan ' + day + '</title><style>body{font:15px/1.55 -apple-system,"Segoe UI",Inter,Arial,sans-serif;color:#1e1e1e;background:#fafaf5;margin:0}main{max-width:900px;margin:0 auto;padding:32px 20px 64px}h1{font-size:30px;margin:0 0 6px}h2{font-size:22px;margin:36px 0 10px;padding-top:12px;border-top:2px solid #1e1e1e}h3{font-size:16px;margin:14px 0 4px}.muted{color:#5b5b52}.lead{font-size:18px}ol>li{margin:0 0 14px}@media print{h2{break-before:page}}</style></head><body><main>' +
+        '<p class="muted">Yondr feedback · the plan</p><h1>What we will do with the feedback</h1><p class="lead">' + escH(c.headline || '') + '</p>' +
+        '<p class="muted">Agreed by ' + escH(name(st.agreed_by)) + ' on ' + escH(String(st.agreed_at || '').slice(0, 10)) + ' · from ' + (sum2count()) + ' open items · exported ' + day + '</p>' +
+        '<h2>The plan, in order</h2><ol>' + steps + '</ol>' + (themes2 ? '<h2>What people told us</h2><ul>' + themes2 + '</ul>' : '') + '<h2>Every open item, by project</h2>' + byProj + '</main></body></html>';
+      saveText(html2, 'feedback-plan-' + day + '.html', 'text/html');
+    }
+  }
+  function sum2count() { return openItems().length; }
   function themes() {
     var sum = S.summary;
     mainEl.appendChild(head('Themes & summary', 'AI-grouped themes across all open feedback, ranked by impact. Review together and agree what to build.', [
+      sum ? h('button', { class: 'btn', type: 'button', html: 'Full report and action plan ' + ICONS.arrow, onclick: function () { go('report'); } }) : null,
       h('button', { class: 'btn primary', type: 'button', disabled: S.generating, html: ICONS.spark + (S.generating ? ' Summarising…' : sum ? ' Generate new summary' : ' Generate summary'), onclick: generate }),
     ]));
     if (!sum) { mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'No summary yet' }), h('p', { text: 'Generate one to see themes, quick wins and open questions.' })])); return; }
@@ -724,8 +954,8 @@
     (c.themes || []).forEach(function (t) { th.appendChild(themeCard(t)); });
     mainEl.appendChild(th);
     mainEl.appendChild(h('div', { class: 'grid two' }, [
-      h('div', { class: 'card' }, [h('h2', { text: 'Quick wins' }), h('ul', { class: 'list-plain' }, (c.quick_wins || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids)]); }))]),
-      h('div', { class: 'card' }, [h('h2', { text: 'Open questions' }), h('ul', { class: 'list-plain' }, (c.open_questions || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids)]); }))]),
+      h('div', { class: 'card' }, [h('h2', { text: 'Quick wins' }), h('ul', { class: 'list-plain' }, (c.quick_wins || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids, clipWords(q.text, 60))]); }))]),
+      h('div', { class: 'card' }, [h('h2', { text: 'Open questions' }), h('ul', { class: 'list-plain' }, (c.open_questions || []).map(function (q) { return h('li', {}, [q.text, refs(q.item_ids, clipWords(q.text, 60))]); }))]),
     ]));
   }
 
@@ -1214,7 +1444,7 @@
     var m = /^item-(\d+)$/.exec(v);
     if (m) { if (parseInt(m[1], 10) !== S.openId) openItem(parseInt(m[1], 10)); return; }
     if (v === 'later') { S.filters.status = 'later'; S.view = 'inbox'; loadItems().then(render); return; }
-    if (v && v !== S.view && ['overview', 'inbox', 'board', 'themes', 'people'].indexOf(v) >= 0) { S.view = v; render(); }
+    if (v && v !== S.view && ['overview', 'inbox', 'board', 'themes', 'report', 'people'].indexOf(v) >= 0) { S.view = v; render(); }
   });
   boot();
 })();
