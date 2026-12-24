@@ -556,22 +556,88 @@
       itemsList(body, list, KPI_PICK[kind].intro, dlg);
     }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
   }
+  // The items in a dialog, with a search box and filters (owner, 24 Dec 2026: "the total feedback modal needs a search
+  // bar and filters that make sense to easily get to the items that matter"). Filters list only what is in the list,
+  // with counts; everything is matched here, in the browser, on the items already loaded.
+  var KM_SORTS = [['new', 'Newest'], ['urgent', 'Most urgent'], ['votes', 'Most agreed'], ['talk', 'Most discussed'], ['old', 'Oldest']];
+  var KM_PRIO = { critical: 0, high: 1, normal: 2, low: 3 };
+  function kmText(i) {
+    return ['#' + i.id, i.title, i.message, name(i.author_email), i.author_email, i.path, i.asset_label, i.asset, projectName(projectOf(i)),
+      TYPES[i.type], STATUS[i.status], (i.tags || []).join(' '), i.assignee ? name(i.assignee) : ''].join(' ').toLowerCase();
+  }
   function itemsList(body, list, intro, dlg) {
     var more = S.stats && S.stats.total > (S.all || []).length;
-    body.appendChild(h('p', { class: 'meta km-intro', text: intro + ' ' + list.length + ' item' + (list.length === 1 ? '' : 's') + (more ? ' (from the latest ' + S.all.length + ')' : '') + '.' }));
+    body.appendChild(h('p', { class: 'meta km-intro', text: intro + (more ? ' From the latest ' + S.all.length + '.' : '') }));
     if (!list.length) { body.appendChild(h('p', { class: 'km-empty', text: 'Nothing here.' })); return; }
+    var F = { q: '', status: 'any', project: '', type: '', priority: '', sort: 'new' };
+    var count = function (key) { var m = {}; list.forEach(function (i) { var k = key(i); if (k) m[k] = (m[k] || 0) + 1; }); return m; };
+    var nOpen = list.filter(function (i) { return CLOSED.indexOf(i.status) < 0; }).length;
+    var sel = function (label, key, opts) {
+      var e = h('select', { class: 'input km-sel', 'aria-label': label, onchange: function () { F[key] = e.value; draw(); } }, opts.map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+      return e;
+    };
+    var withCounts = function (all, m, labels) { return [['', all]].concat(Object.keys(m).sort(function (a, b) { return m[b] - m[a]; }).map(function (k) { return [k, (labels ? labels(k) : k) + ' (' + m[k] + ')']; })); };
+    var st = count(function (i) { return i.status; });
+    var statusSel = sel('Status', 'status', [['any', 'Any status'], ['open', 'Open (' + nOpen + ')'], ['closed', 'Closed (' + (list.length - nOpen) + ')']]
+      .concat(Object.keys(st).sort(function (a, b) { return st[b] - st[a]; }).map(function (k) { return [k, (STATUS[k] || k) + ' (' + st[k] + ')']; })));
+    var projSel = sel('Project', 'project', withCounts('All projects', count(function (i) { return projectOf(i); }), projectName));
+    var typeSel = sel('Type', 'type', withCounts('All types', count(function (i) { return i.type; }), function (k) { return TYPES[k] || k; }));
+    var prioSel = sel('Priority', 'priority', withCounts('Any priority', count(function (i) { return i.priority; }), function (k) { return PRIORITY[k] || k; }));
+    var sortSel = sel('Sort', 'sort', KM_SORTS);
+    var q = h('input', { class: 'input km-q', type: 'search', placeholder: 'Search words, #number, person, page or asset', 'aria-label': 'Search this feedback', autocomplete: 'off',
+      oninput: function () { F.q = q.value; draw(); } });
+    var clear = h('button', { class: 'btn ghost km-clear', type: 'button', text: 'Clear', hidden: true, onclick: function () {
+      F.q = ''; F.status = 'any'; F.project = F.type = F.priority = ''; q.value = ''; statusSel.value = 'any'; projSel.value = typeSel.value = prioSel.value = ''; draw(); q.focus();
+    } });
+    var n = h('p', { class: 'km-count', role: 'status', 'aria-live': 'polite' });
     var ul = h('ul', { class: 'km-list' });
-    list.forEach(function (i) {
-      ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { dlg.close(); openItem(i.id); } }, [
-        h('span', { class: 'id', text: '#' + i.id }),
-        h('span', { class: 'km-main' }, [
-          h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }), h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) })]),
-          h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 160) }),
-        ]),
-        h('span', { class: 'km-n', title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count }),
-      ])]));
-    });
-    body.appendChild(ul);
+    var tools = list.length > 5;
+    if (tools) body.appendChild(h('div', { class: 'km-tools' }, [h('div', { class: 'km-search' }, [q, clear, h('label', { class: 'km-sortl' }, [h('span', { text: 'Sort' }), sortSel])]),
+      h('div', { class: 'km-filters' }, [statusSel, projSel, typeSel, prioSel])]));
+    body.appendChild(n); body.appendChild(ul);
+    var byS = {
+      new: function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); },
+      old: function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); },
+      urgent: function (a, b) { return ((CLOSED.indexOf(a.status) >= 0) - (CLOSED.indexOf(b.status) >= 0)) || (KM_PRIO[a.priority] - KM_PRIO[b.priority]) || b.score - a.score; },
+      votes: function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; },
+      talk: function (a, b) { return b.comment_count - a.comment_count || b.score - a.score; },
+    };
+    var keepOrder = true; // the stat's own order until someone picks a sort
+    sortSel.addEventListener('change', function () { keepOrder = false; });
+    function draw() {
+      var words = F.q.toLowerCase().split(/\s+/).filter(Boolean);
+      var out = list.filter(function (i) {
+        if (F.status === 'open' && CLOSED.indexOf(i.status) >= 0) return false;
+        if (F.status === 'closed' && CLOSED.indexOf(i.status) < 0) return false;
+        if (F.status !== 'any' && F.status !== 'open' && F.status !== 'closed' && i.status !== F.status) return false;
+        if (F.project && projectOf(i) !== F.project) return false;
+        if (F.type && i.type !== F.type) return false;
+        if (F.priority && i.priority !== F.priority) return false;
+        if (words.length) { var t = kmText(i); for (var w = 0; w < words.length; w++) { if (t.indexOf(words[w]) < 0) return false; } }
+        return true;
+      });
+      if (!keepOrder) out = out.slice().sort(byS[F.sort]);
+      var filtered = words.length || F.status !== 'any' || F.project || F.type || F.priority;
+      clear.hidden = !filtered;
+      n.textContent = filtered ? out.length + ' of ' + list.length + ' item' + (list.length === 1 ? '' : 's') : list.length + ' item' + (list.length === 1 ? '' : 's');
+      ul.innerHTML = '';
+      if (!out.length) { ul.appendChild(h('li', { class: 'km-empty', text: 'Nothing matches. Try fewer words or clear the filters.' })); return; }
+      out.slice(0, 200).forEach(function (i) {
+        ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { dlg.close(); openItem(i.id); } }, [
+          h('span', { class: 'id', text: '#' + i.id }),
+          h('span', { class: 'km-main' }, [
+            h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
+              h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) + ((i.asset_label || i.path) ? ' · ' + (i.asset_label || i.path) : '') })]),
+            h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 160) }),
+          ]),
+          h('span', { class: 'km-n' }, [i.score ? h('span', { class: 'km-votes', title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score }) : null,
+            h('span', { title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count })]),
+        ])]));
+      });
+      if (out.length > 200) ul.appendChild(h('li', { class: 'km-empty', text: 'Showing the first 200. Search or filter to narrow it down.' }));
+    }
+    draw();
+    if (tools) setTimeout(function () { q.focus(); }, 0);
   }
   function peopleList(body, all, dlg) {
     var ppl = (S.stats && S.stats.people) || [];
