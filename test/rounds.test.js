@@ -179,7 +179,10 @@ test('pure rules: due dates, which round a comment belongs to, counts, the appro
   assert.equal(approvalProblem({ require_reviewers: 1 }, [{ decision: 'changes_requested' }], { state: 'approved' })[0], 409);
 });
 
-test('daily summary: off by default; one email at the chosen time on a working day, never empty; the older "digest" maps to 9:00', async () => {
+test('daily summary: off by default; one email at the chosen time on a working day, never empty; the older "digest" maps to 9:00', async (t) => {
+  // A fixed working-day morning (Tuesday 15 Dec 2026, 07:00 Eastern): sends also run during requests at "now", so after
+  // 9:00 Eastern the summary would go out early (24 Dec 2026). Restored after this test.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-15T12:00:00Z') });
   const a = await pin(VIEWER, 'First point');
   const b = await pin(VIEWER, 'Second point');
   sent.length = 0;

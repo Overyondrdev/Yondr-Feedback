@@ -201,12 +201,15 @@ export function roundupDue(p, which, nowMs) {
   const day = p.working_days && (p.day === 0 || p.day === 6) ? 1 : p.day;
   return e.weekday === day && p.weekly_sent_on !== e.date;
 }
-/** The "twice a day" slot that is open now ('YYYY-MM-DD 09' / '… 14'), or null. Working days only. Pure. */
+/**
+ * The "twice a day" slot that is open now ('YYYY-MM-DD 09' / '… 14'), or null. Working days only. Pure. A slot is open
+ * for its hour (9:00–9:59, 14:00–14:59 Eastern), as the reminders are: an ask made after 15:00 waits for the next 9:00
+ * instead of going out at once because nothing had been sent at 14:00 (24 Dec 2026). The flush runs every 5 minutes.
+ */
 export function askSlot(nowMs) {
   const e = eastern(nowMs);
   if (e.weekday < 1 || e.weekday > 5) return null;
-  const h = [...ASK_SLOTS].reverse().find((x) => e.hour >= x);
-  return h == null ? null : `${e.date} ${String(h).padStart(2, '0')}`;
+  return ASK_SLOTS.includes(e.hour) ? `${e.date} ${String(e.hour).padStart(2, '0')}` : null;
 }
 
 // ------------------------------------------------------------------ what kind of email
