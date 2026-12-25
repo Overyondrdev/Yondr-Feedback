@@ -624,14 +624,15 @@
       ul.innerHTML = '';
       if (!out.length) { ul.appendChild(h('li', { class: 'km-empty', text: 'Nothing matches. Try fewer words or clear the filters.' })); return; }
       out.slice(0, 200).forEach(function (i) {
-        ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', 'data-km-id': i.id, onclick: function () { parkDialog(dlg, i.id); openItem(i.id); } }, [
+        var last = dlg.__lastId === i.id; // the item you last opened from here (owner, 25 Dec 2026: "a little highlight … so I remember where I was")
+        ul.appendChild(h('li', {}, [h('button', { class: 'km-it' + (last ? ' km-last' : ''), type: 'button', 'data-km-id': i.id, 'aria-description': last ? 'Last opened' : null, onclick: function () { parkDialog(dlg, i.id); openItem(i.id); } }, [
           h('span', { class: 'id', text: '#' + i.id }),
           h('span', { class: 'km-main' }, [
             h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
               h('span', { class: 'by', text: name(i.author_email) + ' · ' + ago(i.created_at) + ((i.asset_label || i.path) ? ' · ' + (i.asset_label || i.path) : '') })]),
             h('span', { class: 'km-msg', text: clipWords(i.title || i.message, 160) }),
           ]),
-          h('span', { class: 'km-n' }, [i.score ? h('span', { class: 'km-votes', title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score }) : null,
+          h('span', { class: 'km-n' }, [last ? h('span', { class: 'km-lasttag', text: 'Last opened' }) : null, i.score ? h('span', { class: 'km-votes', title: 'Agree score', text: (i.score > 0 ? '+' : '') + i.score }) : null,
             h('span', { title: i.comment_count + ' comment' + (i.comment_count === 1 ? '' : 's'), html: ICONS.chat + i.comment_count })]),
         ])]));
       });
@@ -645,7 +646,7 @@
   // where I was on the other modal"). The list is reloaded so what changed shows; scroll and filters are kept.
   var parkedDlg = null;
   function parkDialog(dlg, id) {
-    dlg.__parked = true; dlg.__scroll = dlg.scrollTop; dlg.__itemId = id;
+    dlg.__parked = true; dlg.__scroll = dlg.scrollTop; dlg.__itemId = id; dlg.__lastId = id;
     dlg.close(); parkedDlg = dlg;
   }
   function dropParked() { if (parkedDlg) { parkedDlg.__parked = false; parkedDlg.remove(); parkedDlg = null; } }
@@ -656,7 +657,10 @@
     dlg.showModal();
     var restore = function () {
       dlg.scrollTop = dlg.__scroll || 0;
-      var b = dlg.querySelector('[data-km-id="' + dlg.__itemId + '"]') || dlg.querySelector('.km-q') || dlg.querySelector('.km-x');
+      dlg.querySelectorAll('.km-last').forEach(function (e) { e.classList.remove('km-last'); });
+      var row = dlg.querySelector('[data-km-id="' + dlg.__itemId + '"]');
+      if (row) { row.classList.add('km-last'); row.scrollIntoView({ block: 'nearest' }); }
+      var b = row || dlg.querySelector('.km-q') || dlg.querySelector('.km-x');
       if (b) b.focus({ preventScroll: true });
     };
     restore();
