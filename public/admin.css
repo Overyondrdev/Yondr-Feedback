@@ -452,3 +452,11 @@ dialog.km::backdrop { background: rgba(18,33,10,.45); }
 .km-n { gap: 10px; }
 .km-votes { font-weight: 700; color: var(--g); }
 @media (max-width: 640px) { .km-tools { top: 54px; } .km-search { flex-wrap: wrap; } .km-q { flex-basis: 100%; } .km-sortl { flex: 1; } .km-sortl .km-sel { flex: 1; } .km-filters { display: grid; grid-template-columns: 1fr 1fr; } }
+
+/* The item you last opened from a dialog (owner, 25 Dec 2026) */
+.km-it.km-last { border-color: var(--g); box-shadow: 0 0 0 3px var(--l, #daff6b); background: #fbfff0; }
+.km-lasttag { font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--g); background: var(--l, #daff6b); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) { .km-it.km-last { animation: km-here 1.2s ease-out 1; } }
+@keyframes km-here { 0% { box-shadow: 0 0 0 10px rgba(218,255,107,.0); } 30% { box-shadow: 0 0 0 6px var(--l, #daff6b); } 100% { box-shadow: 0 0 0 3px var(--l, #daff6b); } }
+@media (max-width: 640px) { .km-lasttag { display: none; } }
+.km-list .km-it { scroll-margin: 170px 0 20px; }
