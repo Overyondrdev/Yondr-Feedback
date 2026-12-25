@@ -49,13 +49,13 @@ test('summary → plan proposed; ask for changes (rewritten, request kept); agre
   reply = { headline: 'Two fixes', themes: [], quick_wins: [], open_questions: [], sentiment: {}, plan: [{ step: 'Fix the mobile menu', why: 'Blocks navigation', project: 'v2', effort: 'small', item_ids: [a] }] };
   let r = await call('summary', { method: 'POST' });
   assert.equal(r.status, 200);
-  assert.match(prompts[0], /"plan": \[\{"step"/);
+  assert.ok(prompts.some((p) => /"plan": \[\{"step"/.test(p)));
   assert.equal(r.data.summary.content.plan.length, 1);
   assert.equal(r.data.summary.content.plan_state.status, 'proposed');
   reply = { plan: [{ step: 'Raise the hero text contrast', why: 'Readability', project: 'v2', effort: 'small', item_ids: [b] }, { step: 'Fix the mobile menu', why: 'Blocks navigation', project: 'v2', effort: 'small', item_ids: [a] }] };
   r = await call('summary/plan', { method: 'POST', body: { action: 'revise', note: 'Do the contrast fix first' } });
   assert.equal(r.status, 200);
-  assert.match(prompts[1], /Do the contrast fix first/);
+  assert.match(prompts[prompts.length - 1], /Do the contrast fix first/);
   assert.equal(r.data.summary.content.plan[0].step, 'Raise the hero text contrast');
   assert.equal(r.data.summary.content.plan_state.requests[0].note, 'Do the contrast fix first');
   assert.equal(r.data.summary.content.plan_state.status, 'proposed');

@@ -11,6 +11,7 @@ import { callImplement, decisionEffect, implementPayload, OWNER_STATUSES, PROMPT
 import { notifyOps, OPS_URL, opsPayload, redact } from './ops.js';
 import { queueNotice } from './notify.js';
 import { isStaging } from './staging.js';
+import { forwardCookie } from './portals.js';
 
 export const OWNER_ONLY = OWNER_STATUSES;
 export const OPS_ACTOR = 'yondr-ops';
@@ -97,11 +98,44 @@ async function askValidity(env, item, att) {
   } catch { return { status: 502, body: { error: 'Yondr Ops didn’t answer in time. Try again in a minute.' } }; }
 }
 
+// "Still valid?" for a comment on an Asset Library asset (25 Dec 2026: the repository check could only ever say "Can't
+// tell" for a deck or a flyer, whose content isn't code). The question is whether a newer version was uploaded since the
+// comment: asked of the Asset Library as the person (service binding, their own session; they must be able to see it).
+// A new version is "changed" (look again), never "fixed": only a person can say the comment was dealt with.
+export function assetVerdict(item, detail, nowMs = Date.now()) {
+  const at = new Date(nowMs).toISOString();
+  const cur = detail && detail.version;
+  if (!cur) return { result: 'cant_tell', summary: 'The Asset Library didn\u2019t say which version is current.', evidence: [], checked_at: at };
+  const anchor = parse(item.anchor_json) || {};
+  const label = (v) => 'version ' + v.version + (v.created_at ? ' (' + String(v.created_at).slice(0, 10) + ')' : '');
+  const versions = (detail.review && Array.isArray(detail.review.versions) ? detail.review.versions : []);
+  const onVersion = anchor.version ? versions.find((v) => v.id === anchor.version) : null;
+  const newer = anchor.version ? cur.id !== anchor.version : Date.parse(cur.created_at || 0) > Date.parse(item.created_at || 0);
+  if (newer) {
+    return { result: 'changed', summary: `A newer version of this asset is up: ${label(cur)}. Check whether the comment still applies.`,
+      evidence: [onVersion ? `The comment was made on version ${onVersion.version}.` : `The comment was made on ${String(item.created_at || '').slice(0, 10)}.`, `Current: ${label(cur)}.`], checked_at: at };
+  }
+  return { result: 'still_valid', summary: `No new version since this comment (still ${label(cur)}), so it still applies.`, evidence: [`Current: ${label(cur)}.`], checked_at: at };
+}
+async function assetValidity(env, request, item) {
+  if (!env.ASSET_LIBRARY) return null;
+  const cookie = forwardCookie(request.headers.get('cookie'), isStaging(env));
+  if (!cookie) return null;
+  try {
+    const res = await env.ASSET_LIBRARY.fetch(new Request('https://assets.overyondrdev.com/api/assets/' + encodeURIComponent(item.asset), {
+      headers: { cookie, accept: 'application/json', 'user-agent': 'yondr-feedback' }, signal: AbortSignal.timeout(10_000) }));
+    if (res.status === 404 || res.status === 403) return { status: 200, body: { result: 'cant_tell', summary: 'The Asset Library didn\u2019t show you this asset (archived, or not visible to you).', evidence: [], checked_at: nowIso() } };
+    if (!res.ok) return { status: 502, body: { error: `The Asset Library answered ${res.status}. Try again in a minute.` } };
+    return { status: 200, body: assetVerdict(item, await res.json()) };
+  } catch { return { status: 502, body: { error: 'The Asset Library didn\u2019t answer in time. Try again in a minute.' } }; }
+}
+
 /** POST /api/feedback/:id/check. */
-export async function checkItem(id, env, user, ctx) {
+export async function checkItem(id, env, user, ctx, request) {
   const l = await load(env, id);
   if (!l) return { status: 404, error: 'Not found' };
-  const r = await askValidity(env, l.item, l.att);
+  const viaAsset = l.item.asset && (l.item.project || l.item.site) === 'assets' && request ? await assetValidity(env, request, l.item) : null;
+  const r = viaAsset || await askValidity(env, l.item, l.att);
   if (r.status !== 200) return { status: r.status, error: r.body.error };
   await applyValidity(env, ctx, l.item, r.body, user.email);
   return { ok: true };

@@ -169,7 +169,6 @@
   var STATUS = { new: 'New', reviewing: 'In review', agreed: 'Agreed', planned: 'Planned', in_progress: 'In progress', done: 'Done', wont_do: 'Won’t do', later: 'Later',
     implementing: 'Being built', rejected: 'Closed', already_fixed: 'Already fixed' };
   var ABOUT = [['portal', 'All or general'], ['v1', 'V1'], ['v2', 'V2'], ['v3', 'V3']];
-  var PRIORITY = [['low', 'Low'], ['normal', 'Normal'], ['high', 'High'], ['critical', 'Critical']];
 
   /* yfb-profiles:start (pure; tested by test/widget-profiles.test.js) */
   // Per-project options. A tool can have its own labels for the feedback types (the STORED values stay the seven
@@ -1321,13 +1320,7 @@ kbd{font:600 11px/1 var(--sans);padding:2px 5px;border-radius:5px;border:1px sol
       bodyEl.appendChild(shots);
     }
 
-    bodyEl.appendChild(el('span', { class: 'label', text: 'How important is it?' }));
-    var seg = el('div', { class: 'seg', role: 'group', 'aria-label': 'Priority' });
-    PRIORITY.forEach(function (p) {
-      seg.appendChild(el('button', { type: 'button', 'data-v': p[0], 'aria-pressed': state.priority === p[0] ? 'true' : 'false', text: p[1],
-        onclick: function () { state.priority = p[0]; render(); } }));
-    });
-    bodyEl.appendChild(seg);
+    // No "How important is it?" any more (owner, 25 Dec 2026): the team decides; the AI rates it first (src/severity.js).
 
     var pageName = PRIVATE ? pageTitle() : location.pathname === '/' ? 'home' : location.pathname;
     bodyEl.appendChild(el('div', { class: 'ctx' }, [

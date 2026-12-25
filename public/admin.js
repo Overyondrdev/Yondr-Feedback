@@ -356,9 +356,14 @@
     });
   }
   function sync() {
+    var before = S.openId && S.detail ? JSON.stringify(S.detail) : null;
     loadAll().then(function () {
       if (S.openId) return loadDetail(S.openId);
-    }).then(function () { renderMain(true); if (S.openId) renderDrawer(true); }).catch(function () {});
+    }).then(function () {
+      renderMain(true);
+      // Only redraw the open item when something in it changed (a redraw resets dropdowns, folds and selection).
+      if (S.openId && !S.busy && JSON.stringify(S.detail) !== before) renderDrawer(true);
+    }).catch(function () {});
   }
   function denied() {
     app.innerHTML = '';
@@ -585,7 +590,7 @@
       'aria-description': last ? 'Last opened' : null, onclick: function () { parkDialog(dlg, i.id); openItem(i.id); } }, [
       h('span', { class: 'km-main' }, [
         h('span', { class: 'km-title' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', title: 'Critical, confirmed by ' + name(i.priority_confirmed_by), text: 'Critical' })
-          : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', title: 'The sender marked this critical; an admin hasn\u2019t confirmed it', text: 'Marked critical \u00b7 check' })
+          : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', title: (i.priority_source === 'ai' ? 'The AI rated this critical' : 'The sender marked this critical') + '; an admin hasn\u2019t confirmed it', text: (i.priority_source === 'ai' ? 'Critical? AI' : 'Marked critical') + ' \u00b7 check' })
           : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
           h('span', { text: clipWords(i.title || i.message, 180) })]),
         h('span', { class: 'km-sub' }, [h('b', { text: '#' + i.id }), ' · ' + (TYPES[i.type] || i.type) + ' · ' + projectName(projectOf(i)) + ' · ' + where + ' · ' + name(i.author_email) + ' · ' + ago(i.created_at),
@@ -1089,10 +1094,24 @@
     }
   }
   function sum2count() { return openItems().length; }
+  // Owners: let the AI rate the priority of open feedback sent before 25 Dec 2026 (when senders chose it), a batch per click.
+  var RATING = false;
+  function unrated() { return (S.all || []).filter(function (i) { return CLOSED.indexOf(i.status) < 0 && !i.priority_source; }).length; }
+  function rateButton() {
+    var n = unrated();
+    if (!isOwner() || !n) return null;
+    return h('button', { class: 'btn', type: 'button', disabled: RATING, title: 'Open feedback whose priority the sender chose: the AI rates it, a batch at a time. You can overrule any rating.',
+      html: ICONS.spark + (RATING ? ' Rating priorities…' : ' Rate priorities with AI (' + n + ')'), onclick: function () {
+        RATING = true; renderMain(true);
+        api('severity/rate-open', { method: 'POST' }).then(function (d) { toast('Rated ' + d.rated + (d.left ? '; ' + d.left + ' left' : '; all done')); return loadAllItems(); })
+          .catch(function (e) { toast(e.message); }).then(function () { RATING = false; sync(); });
+      } });
+  }
   function themes() {
     var sum = S.summary;
     mainEl.appendChild(head('Themes & summary', 'AI-grouped themes across all open feedback, ranked by impact. Review together and agree what to build.', [
       sum ? h('button', { class: 'btn', type: 'button', html: 'Full report and action plan ' + ICONS.arrow, onclick: function () { go('report'); } }) : null,
+      rateButton(),
       h('button', { class: 'btn primary', type: 'button', disabled: S.generating, html: ICONS.spark + (S.generating ? ' Summarising…' : sum ? ' Generate new summary' : ' Generate summary'), onclick: generate }),
     ]));
     if (!sum) { mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'No summary yet' }), h('p', { text: 'Generate one to see themes, quick wins and open questions.' })])); return; }
@@ -1256,7 +1275,9 @@
     var draft = drawerEl && drawerEl.querySelector('.composer textarea') ? drawerEl.querySelector('.composer textarea').value : '';
     if (drawerEl) drawerEl.remove();
     if (!scrimEl) { scrimEl = h('div', { class: 'scrim', onclick: closeItem }); document.body.appendChild(scrimEl); }
-    drawerEl = h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Feedback #' + S.openId });
+    // Slides in once, when it opens; later redraws (refreshes, edits) replace it in place without the animation
+    // (owner, 25 Dec 2026: "the side modal is glitching every few seconds").
+    drawerEl = h('aside', { class: 'drawer' + (first ? ' enter' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Feedback #' + S.openId });
     document.body.appendChild(drawerEl);
     var d = S.detail;
     var body = h('div', { class: 'db' });
@@ -1284,7 +1305,8 @@
     body.appendChild(decisionArea(i));
     // Sent as critical but not confirmed (owner, 25 Dec 2026: "if it's critical then it's really critical").
     if (i.priority === 'critical' && !i.priority_confirmed_at) body.appendChild(h('div', { class: 'crit-check', role: 'note' }, [
-      h('p', {}, [h('b', { text: 'Marked critical by the sender. Is it really critical?' }), ' It shows as Critical only once an admin confirms it.']),
+      h('p', {}, [h('b', { text: (i.priority_source === 'ai' ? 'The AI rated this critical' : 'Marked critical by the sender') + '. Is it really critical?' }),
+        i.priority_source === 'ai' && i.priority_reason ? ' \u201c' + i.priority_reason + '\u201d' : '', ' It shows as Critical only once an admin confirms it.']),
       h('div', { class: 'crit-acts' }, [
         h('button', { class: 'btn primary', type: 'button', text: 'Yes, it\u2019s critical', onclick: function () { patch('priority', 'critical'); } }),
         h('button', { class: 'btn', type: 'button', text: 'Make it high', onclick: function () { patch('priority', 'high'); } }),
@@ -1296,6 +1318,11 @@
       select('type', 'Type', TYPES, i.type), h('label', {}, ['Owner', ownerField]),
       TOPICS[projectOf(i)] ? select('topic', 'Part', Object.assign({ '': 'Not set' }, TOPICS[projectOf(i)]), i.topic || '') : null,
     ]));
+    // Who set the priority (owner, 25 Dec 2026: senders no longer choose it; the AI rates it, an admin can overrule).
+    body.appendChild(h('p', { class: 'prio-why' }, i.priority_source === 'ai'
+      ? [h('b', { text: 'Priority rated by AI' + (i.priority_reason ? ': ' : '.') }), i.priority_reason || '', ' Change it above to overrule.']
+      : i.priority_source === 'admin' ? [h('b', { text: 'Priority set by an admin.' })]
+      : [h('b', { text: 'Priority not rated yet.' }), ' It was sent before the AI rated priorities; set it above.']));
 
     // Tags
     var tagWrap = h('div', { class: 'tags', style: 'margin-bottom:14px' });

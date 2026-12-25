@@ -6,6 +6,7 @@ import { ensureSchemaSoft } from './schema.js';
 import { background, retryRead, soft } from './resilience.js';
 import { roleOf } from './auth.js';
 import { notifyOps, opsCallsFor } from './ops.js';
+import { rateOpen, rateSeverity } from './severity.js';
 import { ASK_MODES, cleanPrefs, digestMe, emailMode, MENTION_MODES, OTHER_MODES, prefsFor, maybeFlush, queueNotice, ROUNDUP_HOURS, setDigest, setPrefs, settingsUrl, TZ } from './notify.js';
 import { getSettings, setSetting, validSetting } from './settings.js';
 import { namesFor, shortName } from './people.js';
@@ -159,7 +160,9 @@ async function createFeedback(req, env, user, ctx) {
   const b = await req.json().catch(() => null);
   if (!b || !clip(b.message, 10000).trim()) return err(400, 'Please describe your feedback.');
   const type = TYPES.includes(b.type) ? b.type : 'other';
-  const priority = PRIORITIES.includes(b.priority) ? b.priority : 'normal';
+  // Senders no longer choose how important it is (owner, 25 Dec 2026): it starts as normal and the AI rates it straight
+  // after (src/severity.js); older widgets may still send a priority, which is ignored.
+  const priority = 'normal';
   // `project` is new; older widgets sent only `site` (v1 | v2 | portal). `site` is kept equal to the project so the
   // old website Worker can still read every row during the switch-over.
   const project = cleanProject(b.project) || cleanProject(b.site) || 'general';
@@ -209,6 +212,8 @@ async function createFeedback(req, env, user, ctx) {
     const o = await forOps(env, id);
     if (o && o.item) notifyOps(env, ctx, null, o.item, o.att);
   }
+  // The AI rates how important it is, in the background (src/severity.js); an admin can overrule it.
+  if (env.AI) ctx.waitUntil(rateSeverity(env, ctx, id).catch((e) => console.error('severity', e && e.message)));
   return json({ id, project, asset }, 201);
 }
 
@@ -303,7 +308,7 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false)
   const assetComment = !!fb.asset && Object.prototype.hasOwnProperty.call(PORTALS, fb.project || fb.site);
   const ownResolve = own && assetComment && !isAdmin && !portalManager && 'status' in b && ((b.status === 'done' && !CLOSED.includes(fb.status)) || (b.status === 'reviewing' && fb.status === 'done'));
   const editable = isAdmin ? ['status', 'priority', 'type', 'topic', 'assignee', 'tags', 'title', 'message']
-    : [...(own && fb.status === 'new' ? ['message', 'title', 'type', 'priority'] : []), ...(portalManager || ownResolve ? ['status'] : [])];
+    : [...(own && fb.status === 'new' ? ['message', 'title', 'type'] : []), ...(portalManager || ownResolve ? ['status'] : [])];
   if (!isAdmin && (portalManager || ownResolve) && 'status' in b && !PORTAL_STATUSES.includes(b.status)) return err(403, 'You can mark it done or reopen it.');
   if (['mention', 'everyone', 'assignee'].includes(seen.via) && 'status' in b) return err(403, 'Only the author and the brand team can resolve this.');
   // Asset review: place a general comment on the asset (adds an anchor, never rewrites one), or carry a pinned thread
@@ -348,9 +353,11 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false)
   }
   // Critical is "really critical" only once an admin set or confirmed it (owner, 25 Dec 2026): an admin choosing Critical
   // (again) confirms it; any other priority change, or the author editing it, clears the confirmation.
-  if ('priority' in b && PRIORITIES.includes(b.priority)) {
+  if ('priority' in b && editable.includes('priority') && PRIORITIES.includes(b.priority)) {
     const confirm = isAdmin && b.priority === 'critical';
     sets.push('priority_confirmed_by = ?', 'priority_confirmed_at = ?'); args.push(confirm ? user.email : null, confirm ? now() : null);
+    // An admin's choice wins over the AI's rating from now on (src/severity.js won't rate it again).
+    if (isAdmin) { sets.push("priority_source = 'admin'", 'priority_reason = NULL'); }
     if (confirm && fb.priority === 'critical' && !fb.priority_confirmed_at) changes.critical_confirmed = { from: false, to: true };
   }
   if (!sets.length) return err(400, 'Nothing to change');
@@ -966,7 +973,7 @@ async function route(request, env, url, user, ctx, role, seg) {
     // "Still valid?" on demand (admins and owners; src/decide.js).
     if (seg[2] === 'check' && seg.length === 3 && m === 'POST') {
       if (!isAdmin) return err(403, 'Admins only');
-      return checkItem(id, env, user, ctx).then((r) => (r.error ? err(r.status, r.error) : getFeedback(id, env, user, isAdmin)));
+      return checkItem(id, env, user, ctx, request).then((r) => (r.error ? err(r.status, r.error) : getFeedback(id, env, user, isAdmin)));
     }
   }
   // Browser errors from embedding pages: anyone signed in may report; admins read (src/client-errors.js).
@@ -976,6 +983,12 @@ async function route(request, env, url, user, ctx, role, seg) {
   }
   if (seg[0] === 'attachments' && seg[1] && m === 'GET') return attachment(seg[1], env, user, isAdmin, request);
   if (seg[0] === 'stats' && m === 'GET') return adminOnly(() => stats(env));
+  // Owners: let the AI rate open items that nobody rated or set by hand yet (src/severity.js), a batch per call.
+  if (seg[0] === 'severity' && seg[1] === 'rate-open' && m === 'POST') {
+    if (role !== 'owner') return err(403, 'Only an owner can do this.');
+    if (!env.AI) return err(503, 'Workers AI is not configured.');
+    return json(await rateOpen(env, ctx, CLOSED_SQL));
+  }
   if (seg[0] === 'summary' && seg[1] === 'plan' && m === 'POST') return adminOnly(() => summaryPlan(request, env, user));
   if (seg[0] === 'summary') return adminOnly(() => (m === 'POST' ? summarize(env, user) : latestSummary(env)));
   if (seg[0] === 'admins') return adminOnly(() => admins(request, env, user, role));

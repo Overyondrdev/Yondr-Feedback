@@ -10,7 +10,7 @@ import { sleep } from './resilience.js';
 // stored version decides whether an isolate runs the DDL. It only ever goes up (a rollback never lowers it).
 import { TOUR_TABLE } from './tour.js';
 
-export const SCHEMA_VERSION = 5; // 5: priority_confirmed_by/at (25 Dec 2026); 2: tour_progress (13 Dec 2026); 3: the email rule (email_asks, notify_prefs columns); 4: each person's email choices (20 Dec 2026)
+export const SCHEMA_VERSION = 6; // 6: priority_source/reason; 5: priority_confirmed_by/at (25 Dec 2026); 2: tour_progress (13 Dec 2026); 3: the email rule (email_asks, notify_prefs columns); 4: each person's email choices (20 Dec 2026)
 
 export const SCHEMA = [
   // One row per key; schema_version = the SCHEMA_VERSION last applied in full.
@@ -279,6 +279,10 @@ export const ADDED_COLUMNS = [
   // critical; it shows as CRITICAL only once an admin set or confirmed it. Cleared when the priority changes otherwise.
   ['feedback', 'priority_confirmed_by', 'TEXT'],
   ['feedback', 'priority_confirmed_at', 'TEXT'],
+  // Priority by AI (25 Dec 2026, src/severity.js): who set the current priority ('ai' | 'admin'; NULL = the sender, before
+  // 25 Dec 2026, or not rated yet) and the AI's one-line reason.
+  ['feedback', 'priority_source', 'TEXT'],
+  ['feedback', 'priority_reason', 'TEXT'],
   // Pinned comments (2026-12, src/anchors.js): the exact spot on an asset. anchor_json { surface, page, x, y, w?, h?,
   // version?, ar?, label? } (0..1 of the displayed image); anchor_text "Page 1, top-left (18%, 22%)". NULL = a general
   // comment (every older row).

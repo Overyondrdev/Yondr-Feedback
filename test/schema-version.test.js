@@ -29,9 +29,9 @@ beforeEach(() => resetSchemaCache());
 test('SCHEMA_VERSION moves with the schema: changing SCHEMA, ADDED_COLUMNS or AFTER needs a bump here and in the code', () => {
   const fp = createHash('sha256').update(JSON.stringify({ SCHEMA, ADDED_COLUMNS, AFTER })).digest('hex').slice(0, 16);
   // If this fails you changed the schema: bump SCHEMA_VERSION in src/schema.js, then put the new pair here.
-  assert.deepEqual({ version: SCHEMA_VERSION, fp }, { version: 5, fp: FINGERPRINT });
+  assert.deepEqual({ version: SCHEMA_VERSION, fp }, { version: 6, fp: FINGERPRINT });
 });
-const FINGERPRINT = '848ece19f45ecc8a';
+const FINGERPRINT = 'afb98443e17613f0';
 
 test('a new database: the first check applies the schema and records the version; the next isolate only reads it', async () => {
   const db = counting(fakeD1());
