@@ -543,7 +543,7 @@
       h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: label }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]),
       body,
     ]);
-    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('close', function () { if (dlg.__parked) return; dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
     document.body.appendChild(dlg);
     dlg.showModal();
@@ -552,8 +552,8 @@
     ready.then(function (all) {
       body.innerHTML = '';
       if (kind === 'people') return peopleList(body, all, dlg);
-      var list = KPI_PICK[kind].pick(all);
-      itemsList(body, list, KPI_PICK[kind].intro, dlg);
+      dlg.__rebuild = function (a) { itemsList(body, KPI_PICK[kind].pick(a), KPI_PICK[kind].intro, dlg); };
+      dlg.__rebuild(all);
     }).catch(function (e) { body.innerHTML = ''; body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
   }
   // The items in a dialog, with a search box and filters (owner, 24 Dec 2026: "the total feedback modal needs a search
@@ -569,7 +569,8 @@
     var more = S.stats && S.stats.total > (S.all || []).length;
     body.appendChild(h('p', { class: 'meta km-intro', text: intro + (more ? ' From the latest ' + S.all.length + '.' : '') }));
     if (!list.length) { body.appendChild(h('p', { class: 'km-empty', text: 'Nothing here.' })); return; }
-    var F = { q: '', status: 'any', project: '', type: '', priority: '', sort: 'new' };
+    // The filters live on the dialog, so they survive opening an item and coming back (owner, 25 Dec 2026).
+    var F = dlg.__F || (dlg.__F = { q: '', status: 'any', project: '', type: '', priority: '', sort: 'new', sorted: false });
     var count = function (key) { var m = {}; list.forEach(function (i) { var k = key(i); if (k) m[k] = (m[k] || 0) + 1; }); return m; };
     var nOpen = list.filter(function (i) { return CLOSED.indexOf(i.status) < 0; }).length;
     var sel = function (label, key, opts) {
@@ -602,8 +603,8 @@
       votes: function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; },
       talk: function (a, b) { return b.comment_count - a.comment_count || b.score - a.score; },
     };
-    var keepOrder = true; // the stat's own order until someone picks a sort
-    sortSel.addEventListener('change', function () { keepOrder = false; });
+    sortSel.addEventListener('change', function () { F.sorted = true; });
+    q.value = F.q; statusSel.value = F.status; projSel.value = F.project; typeSel.value = F.type; prioSel.value = F.priority; sortSel.value = F.sort;
     function draw() {
       var words = F.q.toLowerCase().split(/\s+/).filter(Boolean);
       var out = list.filter(function (i) {
@@ -616,14 +617,14 @@
         if (words.length) { var t = kmText(i); for (var w = 0; w < words.length; w++) { if (t.indexOf(words[w]) < 0) return false; } }
         return true;
       });
-      if (!keepOrder) out = out.slice().sort(byS[F.sort]);
+      if (F.sorted) out = out.slice().sort(byS[F.sort]);
       var filtered = words.length || F.status !== 'any' || F.project || F.type || F.priority;
       clear.hidden = !filtered;
       n.textContent = filtered ? out.length + ' of ' + list.length + ' item' + (list.length === 1 ? '' : 's') : list.length + ' item' + (list.length === 1 ? '' : 's');
       ul.innerHTML = '';
       if (!out.length) { ul.appendChild(h('li', { class: 'km-empty', text: 'Nothing matches. Try fewer words or clear the filters.' })); return; }
       out.slice(0, 200).forEach(function (i) {
-        ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', onclick: function () { dlg.close(); openItem(i.id); } }, [
+        ul.appendChild(h('li', {}, [h('button', { class: 'km-it', type: 'button', 'data-km-id': i.id, onclick: function () { parkDialog(dlg, i.id); openItem(i.id); } }, [
           h('span', { class: 'id', text: '#' + i.id }),
           h('span', { class: 'km-main' }, [
             h('span', { class: 'meta' }, [prioDot(i.priority), typePill(i), statusPill(i.status), h('span', { class: 'pill site', text: projectName(projectOf(i)) }),
@@ -637,7 +638,35 @@
       if (out.length > 200) ul.appendChild(h('li', { class: 'km-empty', text: 'Showing the first 200. Search or filter to narrow it down.' }));
     }
     draw();
-    if (tools) setTimeout(function () { q.focus(); }, 0);
+    if (tools && !dlg.__returning) setTimeout(function () { q.focus(); }, 0);
+  }
+  // An item opened from a dialog: the dialog steps aside and comes back, as it was, when the item closes (owner, 25 Dec
+  // 2026: "when I'm done with … that piece of feedback in the side panel and close it, I should be back to the same spot
+  // where I was on the other modal"). The list is reloaded so what changed shows; scroll and filters are kept.
+  var parkedDlg = null;
+  function parkDialog(dlg, id) {
+    dlg.__parked = true; dlg.__scroll = dlg.scrollTop; dlg.__itemId = id;
+    dlg.close(); parkedDlg = dlg;
+  }
+  function dropParked() { if (parkedDlg) { parkedDlg.__parked = false; parkedDlg.remove(); parkedDlg = null; } }
+  function unparkDialog() {
+    var dlg = parkedDlg; parkedDlg = null;
+    if (!dlg) return false;
+    dlg.__parked = false;
+    dlg.showModal();
+    var restore = function () {
+      dlg.scrollTop = dlg.__scroll || 0;
+      var b = dlg.querySelector('[data-km-id="' + dlg.__itemId + '"]') || dlg.querySelector('.km-q') || dlg.querySelector('.km-x');
+      if (b) b.focus({ preventScroll: true });
+    };
+    restore();
+    if (dlg.__rebuild) loadAllItems().then(function (all) {
+      var body = dlg.querySelector('.km-body'); var y = dlg.scrollTop;
+      if (!body || !dlg.open) return;
+      body.innerHTML = ''; dlg.__returning = true; dlg.__rebuild(all); dlg.__returning = false;
+      dlg.__scroll = y; restore();
+    }).catch(function () {});
+    return true;
   }
   function peopleList(body, all, dlg) {
     var ppl = (S.stats && S.stats.people) || [];
@@ -647,7 +676,13 @@
       ul.appendChild(h('li', {}, [h('button', { class: 'km-it km-person', type: 'button', onclick: function () {
         body.innerHTML = '';
         body.appendChild(h('button', { class: 'btn ghost km-back', type: 'button', text: '← All contributors', onclick: function () { body.innerHTML = ''; peopleList(body, all, dlg); } }));
-        itemsList(body, all.filter(function (i) { return i.author_email === p.k; }), name(p.k) + '\u2019s feedback, newest first.', dlg);
+        dlg.__F = null;
+        dlg.__rebuild = function (a) {
+          body.innerHTML = '';
+          body.appendChild(h('button', { class: 'btn ghost km-back', type: 'button', text: '← All contributors', onclick: function () { body.innerHTML = ''; dlg.__F = null; peopleList(body, a, dlg); } }));
+          itemsList(body, a.filter(function (i) { return i.author_email === p.k; }), name(p.k) + '\u2019s feedback, newest first.', dlg);
+        };
+        dlg.__rebuild(all);
         var b = body.querySelector('.km-back'); if (b) b.focus();
       } }, [avatar(p.k), h('span', { class: 'km-main' }, [h('b', { text: name(p.k) })]), h('span', { class: 'km-n', text: String(p.n) })])]));
     });
@@ -857,13 +892,15 @@
     var body = h('div', { class: 'km-body' });
     var dlg = h('dialog', { class: 'km', 'aria-labelledby': 'km-h' }, [
       h('div', { class: 'km-head' }, [h('h2', { id: 'km-h', text: title }), h('button', { class: 'btn ghost km-x', type: 'button', 'aria-label': 'Close', html: ICONS.x, onclick: function () { dlg.close(); } })]), body]);
-    dlg.addEventListener('close', function () { dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
+    dlg.addEventListener('close', function () { if (dlg.__parked) return; dlg.remove(); if (back && back.focus && document.body.contains(back)) back.focus({ preventScroll: true }); });
     dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
     document.body.appendChild(dlg); dlg.showModal();
     (S.all ? Promise.resolve(S.all) : loadAllItems()).then(function (all) {
-      var byId = {}; all.forEach(function (i) { byId[i.id] = i; });
-      var list = ids.map(function (id) { return byId[id]; }).filter(Boolean);
-      itemsList(body, list, 'The feedback in this theme.', dlg);
+      dlg.__rebuild = function (a) {
+        var byId = {}; a.forEach(function (i) { byId[i.id] = i; });
+        itemsList(body, ids.map(function (id) { return byId[id]; }).filter(Boolean), 'The feedback in this theme.', dlg);
+      };
+      dlg.__rebuild(all);
     }).catch(function (e) { body.appendChild(h('p', { class: 'meta', text: e.message || 'Couldn\'t load the feedback.' })); });
   }
   function themeCard(t) {
@@ -1145,6 +1182,8 @@
     drawerEl = scrimEl = null;
     history.replaceState(null, '', '#' + S.view);
     renderMain(true);
+    // A tick later, so the Escape that closed the panel doesn't also close the dialog coming back.
+    if (parkedDlg) { returnFocus = null; setTimeout(unparkDialog, 0); return; }
     // Back to what opened the drawer (or its re-rendered twin in the list).
     var back = returnFocus && document.body.contains(returnFocus) ? returnFocus
       : mainEl && (mainEl.querySelector('[data-id="' + wasId + '"]') || mainEl.querySelector('.it, .tile'));
@@ -1245,10 +1284,10 @@
     var c = i.context || {};
     var ctx = h('dl', { class: 'ctx' });
     function row(k, v) { if (v) { ctx.appendChild(h('dt', { text: k })); ctx.appendChild(h('dd', {}, [v])); } }
-    row('Project', h('span', {}, [projectName(projectOf(i)), ' ', h('button', { class: 'linkbtn', type: 'button', text: 'All feedback here', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: '', q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
+    row('Project', h('span', {}, [projectName(projectOf(i)), ' ', h('button', { class: 'linkbtn', type: 'button', text: 'All feedback here', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: '', q: '', status: '' }); dropParked(); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
     if (i.asset) row('Asset', h('span', {}, [h('b', { text: i.asset_label || i.asset }), i.asset_label ? h('code', { style: 'margin-left:6px', text: i.asset }) : null, ' ',
       assetLinkOf(i) ? h('a', { href: assetLinkOf(i), target: '_blank', rel: 'noopener', text: 'Open the asset' }) : null, assetLinkOf(i) ? ' · ' : null,
-      h('button', { class: 'linkbtn', type: 'button', text: 'All feedback on it', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: i.asset, q: '', status: '' }); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
+      h('button', { class: 'linkbtn', type: 'button', text: 'All feedback on it', onclick: function () { S.filters = Object.assign({}, S.filters, { project: projectOf(i), asset: i.asset, q: '', status: '' }); dropParked(); closeItem(); loadItems().then(function () { go('inbox'); }); } })]));
     // Pinned comments: a small drawing of the page with the spot, the text, and the link that opens it on the asset.
     if (i.anchor) row('Spot', spotThumb(i));
     else if (i.asset && projectOf(i) === 'assets') row('Spot', h('span', { style: 'color:var(--muted)', text: 'General (no exact spot)' }));
