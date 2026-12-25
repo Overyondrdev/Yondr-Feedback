@@ -470,7 +470,15 @@
   })();
   function placeOf(i) { return projectName(projectOf(i)) + ' \u00b7 ' + (i.asset ? (i.asset_label || i.asset) : (i.path || '/')); }
   function age(iso) { return ago(iso).replace(/ ago$/, ''); }
-  var OV = { tab: null }; // the Overview's open tab, kept across refreshes
+  var OV = { tab: null, lastId: null, sx: {} }; // the Overview's open tab, the item you last opened, each tab's sideways scroll
+  // Opening an item from the Overview remembers where you were; closing it brings you back there with the item ringed
+  // and tagged Last opened (owner, 25 Dec 2026: "the same idea when I open a ticket and then come back").
+  function ovOpen(id, el) {
+    OV.lastId = id;
+    var list = el && el.closest('.ov-list');
+    if (list) OV.sx[OV.tab] = list.scrollLeft;
+    openItem(id);
+  }
   function pulse(all) {
     var now = Date.now(), WEEK = 7 * 864e5;
     var isOpen = function (i) { return CLOSED.indexOf(i.status) < 0; };
@@ -511,7 +519,9 @@
       return { label: k, items: places[k], about: best ? best.title : about };
     }); };
     var row = function (i, meta) {
-      return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { openItem(i.id); } }, [
+      var last = OV.lastId === i.id; // back from the item: where you were (owner, 25 Dec 2026)
+      return h('li', {}, [h('button', { type: 'button', class: 'pc-row' + (last ? ' km-last' : ''), 'data-id': i.id, 'aria-description': last ? 'Last opened' : null,
+        onclick: function (e) { ovOpen(i.id, e.currentTarget); } }, [last ? h('span', { class: 'km-lasttag pc-lasttag', text: 'Last opened' }) : null,
         h('span', { class: 'pc-t' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', text: 'Critical' }) : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', text: 'Critical?' }) : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
           clipWords(i.title || i.message, 90)]),
         h('span', { class: 'pc-m', text: meta(i) })])]);
@@ -560,8 +570,16 @@
       var next = h('button', { type: 'button', class: 'btn ghost ov-arrow', 'aria-label': 'Scroll right', html: '\u203a', onclick: function () { step(1); } });
       var ctl = h('div', { class: 'ov-ctl' }, [prev, next]);
       var upd = function () { var over = ul.scrollWidth > ul.clientWidth + 4; ctl.hidden = !over; prev.disabled = ul.scrollLeft < 4; next.disabled = ul.scrollLeft + ul.clientWidth >= ul.scrollWidth - 4; };
-      ul.addEventListener('scroll', upd, { passive: true });
-      setTimeout(upd, 0); window.addEventListener('resize', upd);
+      ul.addEventListener('scroll', function () { OV.sx[OV.tab] = ul.scrollLeft; upd(); }, { passive: true });
+      var tabNow = OV.tab;
+      setTimeout(function () {
+        if (OV.tab !== tabNow) return;
+        ul.scrollLeft = OV.sx[tabNow] || 0;
+        var lastEl = ul.querySelector('.km-last');
+        if (lastEl) { var r = lastEl.getBoundingClientRect(), u = ul.getBoundingClientRect(); if (r.left < u.left || r.right > u.right) ul.scrollLeft += (r.left < u.left ? r.left - u.left - 8 : r.right - u.right + 8); }
+        upd();
+      }, 0);
+      window.addEventListener('resize', upd);
       return h('div', { class: 'ov-scroll' }, [ul, ctl]);
     }
     tabs.forEach(function (t, k) {
@@ -653,14 +671,15 @@
       chart, h('div', { class: 'kp-key' }, [h('span', {}, [h('i', { class: 'kp-new' }), 'New']), h('span', {}, [h('i', { class: 'kp-done' }), 'Closed']), h('span', { class: 'kp-span', text: 'Last 8 weeks' })]),
       h('div', { class: 'kp-stats' }, [
         stat(median == null ? '\u2014' : median < 1 ? 'Same day' : Math.round(median) + ' days', 'Typical time to close'),
-        stat(oldest ? (function (t) { return t.charAt(0).toUpperCase() + t.slice(1); })(age(oldest.created_at)) : '\u2014', 'Oldest open item', oldest ? function () { openItem(oldest.id); } : null),
+        stat(oldest ? (function (t) { return t.charAt(0).toUpperCase() + t.slice(1); })(age(oldest.created_at)) : '\u2014', 'Oldest open item', oldest ? function (e) { ovOpen(oldest.id, e.currentTarget); } : null),
         stat(String(unowned.length), 'Open with no owner', unowned.length ? function () { idsModal('Open with no owner', unowned.map(function (i) { return i.id; })); } : null)])]);
     // 2. What the team agrees on: the most agreed open items.
     var agreed = open.filter(function (i) { return i.score > 0; }).sort(function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; });
     var agree = h('section', { class: 'card kp', 'aria-label': 'What the team agrees on' }, [
       h('h2', { text: 'What the team agrees on' }), h('p', { class: 'kp-verdict', text: 'Open items with the most agreement' }),
       agreed.length ? h('ol', { class: 'kp-agree' }, agreed.slice(0, 5).map(function (i) {
-        return h('li', {}, [h('button', { type: 'button', class: 'pc-row kp-row', onclick: function () { openItem(i.id); } }, [
+        var last = OV.lastId === i.id;
+        return h('li', {}, [h('button', { type: 'button', class: 'pc-row kp-row' + (last ? ' km-last' : ''), 'data-id': i.id, 'aria-description': last ? 'Last opened' : null, onclick: function (e) { ovOpen(i.id, e.currentTarget); } }, [
           h('span', { class: 'kp-score', text: '+' + i.score }),
           h('span', { class: 'kp-txt' }, [h('span', { class: 'pc-t', text: clipWords(i.title || i.message, 100) }), h('span', { class: 'pc-m', text: placeOf(i) + ' \u00b7 ' + (STATUS[i.status] || i.status) })])])]);
       })) : h('p', { class: 'pc-empty', text: 'Nobody has agreed with an open item yet. Agree on items in their panel to rank them here.' }),

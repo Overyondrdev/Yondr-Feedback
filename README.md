@@ -539,7 +539,9 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
   Below *What matters most* (owner, 25 Dec 2026: the five panels took space and repeated the tabs): **Are we keeping up?**
   (new against closed per week for 8 weeks, a one-line verdict, typical time to close, the oldest open item, open items
   with no owner) and **What the team agrees on** (the five most-agreed open items), with **Latest activity** folded into
-  one line. By project, by type, the pipeline bar and the pages and assets lists are gone (the tabs show them). The counters are the fallback
+  one line. By project, by type, the pipeline bar and the pages and assets lists are gone (the tabs show them).
+  Opening an item from the Overview and closing it brings you back where you were: the same tab and place on the page,
+  the item ringed and tagged **Last opened**, scrolled into view and focused. The counters are the fallback
   while the full list loads.
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.

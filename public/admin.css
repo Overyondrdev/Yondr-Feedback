@@ -616,3 +616,7 @@ button.kp-stat { cursor: pointer; } button.kp-stat:hover { border-color: var(--g
 .kp-act > summary { cursor: pointer; font-size: 15px; }
 .kp-act[open] > summary { margin-bottom: 10px; }
 @media (max-width: 640px) { .kp-stats { grid-template-columns: 1fr; } .kp-chart { gap: 4px; } }
+/* Back from an item opened on the Overview: the row you opened (owner, 25 Dec 2026) */
+.pc-row.km-last { border-color: var(--g); box-shadow: 0 0 0 3px var(--l, #daff6b); background: #fbfff0; }
+@media (prefers-reduced-motion: no-preference) { .pc-row.km-last { animation: km-here 1.2s ease-out 1; } }
+.pc-lasttag { justify-self: start; margin-bottom: 2px; }
