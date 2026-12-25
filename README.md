@@ -526,13 +526,13 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
 (`admin_added` / `admin_removed`) with `"via": "ops"` and the owner who made it.
 
 ### Report & action plan (24 Dec 2026)
-- **Overview** (owner, 25 Dec 2026): one line of trend (new and closed this week, open now and a week ago), then three
-  rows of cards that scroll sideways (arrows, swipe, keyboard), each with every item in it and *List all* for the items
-  dialog: **Needs attention** (decisions only an admin makes, tagged *Waiting on you* with what is needed: confirm
-  critical, approve the fix, answer the builder's questions, page changed; then confirmed critical, high, and no change for
-  2 weeks; the header counts how many wait on you), **New since your last visit** (the start of your previous visit in
-  this browser, `localStorage yfb.lastVisit`; this week the first time) and **Projects** (open feedback per project, what
-  most of it is, how many need attention, its two busiest pages or assets; opens that project's items). The counters
+- **Overview cards** (owner, 25 Dec 2026: the six counters were "repetitive and not representative of the actual
+  feedback"): one line of trend (new and closed this week, open now and a week ago), then four cards showing the feedback
+  itself: **Needs attention** (confirmed critical, Critical?, high, or no change for 2 weeks), **Waiting on you** (a
+  Critical? to confirm, a fix ready for approval, the builder's questions, a changed page), **New since your last visit**
+  (the start of your previous visit in this browser, `localStorage yfb.lastVisit`; the last 7 days the first time) and
+  **Where it comes from** (the three places with the most open feedback, with the AI theme most of it belongs to, or its
+  most common kinds). Each card lists up to three items; *See all* and each place open the items dialog. The counters below
   are the fallback while the full list loads.
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.
