@@ -513,6 +513,10 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
 ### Report & action plan (24 Dec 2026)
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.
+  Lists are grouped: **Needs attention** (open and critical/high, or no change for 2 weeks), **Open**, and **Closed**
+  (folded). Each row leads with what was said (a CRITICAL / HIGH label and a coloured edge for urgent items), with status,
+  comments, agree score and owner on the right and one quiet line of number, type, project, page, person and time.
+  Quick views on top (All, Needs attention, Open, Closed, with counts); the finer filters are under **More filters**.
   Each list has a **search box** (words, #number, person, page or asset) and **filters** that only offer what is in the
   list, with counts (status incl. Open / Closed, project, type, priority) plus **Sort** (newest, most urgent, most agreed,
   most discussed, oldest) and **Clear**. Theme "See all" lists use the same search and filters.
