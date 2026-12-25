@@ -78,9 +78,9 @@ export async function applyValidity(env, ctx, item, result, actor) {
 export function stagingValidity(item) {
   const t = `${item.title || ''} ${item.message || ''}`.toLowerCase();
   const at = nowIso();
-  if (t.includes('already fixed')) return { result: 'fixed', summary: 'The heading now reads “Section two” (staging sample: changed in #12 on 1 Dec).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
-  if (t.includes('page changed')) return { result: 'changed', summary: 'The test page was redesigned since this was left, so it may no longer apply (staging sample).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
-  return { result: 'still_valid', summary: 'Nothing changed on this page since the feedback was left (staging sample).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
+  if (t.includes('already fixed')) return { result: 'fixed', summary: 'The heading this was about now reads “Section two”, so this looks fixed (staging sample).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
+  if (t.includes('page changed')) return { result: 'changed', summary: 'The test page was redesigned after this was reported, so it may already be dealt with. Have a look and decide (staging sample).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
+  return { result: 'still_valid', summary: 'Nothing on this page has changed since it was reported, so it still needs doing (staging sample).', evidence: ['Staging stand-in for the repository check.'], checked_at: at };
 }
 
 async function askValidity(env, item, att) {
@@ -105,17 +105,18 @@ async function askValidity(env, item, att) {
 export function assetVerdict(item, detail, nowMs = Date.now()) {
   const at = new Date(nowMs).toISOString();
   const cur = detail && detail.version;
-  if (!cur) return { result: 'cant_tell', summary: 'The Asset Library didn\u2019t say which version is current.', evidence: [], checked_at: at };
+  if (!cur) return { result: 'cant_tell', summary: 'We couldn\u2019t tell whether this asset has been updated. Have a look at it and decide.', evidence: [], checked_at: at };
   const anchor = parse(item.anchor_json) || {};
-  const label = (v) => 'version ' + v.version + (v.created_at ? ' (' + String(v.created_at).slice(0, 10) + ')' : '');
+  const day = (iso) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }); };
+  const label = (v) => 'version ' + v.version + (v.created_at ? ', added ' + day(v.created_at) : '');
   const versions = (detail.review && Array.isArray(detail.review.versions) ? detail.review.versions : []);
   const onVersion = anchor.version ? versions.find((v) => v.id === anchor.version) : null;
   const newer = anchor.version ? cur.id !== anchor.version : Date.parse(cur.created_at || 0) > Date.parse(item.created_at || 0);
   if (newer) {
-    return { result: 'changed', summary: `A newer version of this asset is up: ${label(cur)}. Check whether the comment still applies.`,
+    return { result: 'changed', summary: `A newer version of this asset has been added since this comment (${label(cur)}). Look at the new version to see whether it deals with the comment, then close it or keep it open.`,
       evidence: [onVersion ? `The comment was made on version ${onVersion.version}.` : `The comment was made on ${String(item.created_at || '').slice(0, 10)}.`, `Current: ${label(cur)}.`], checked_at: at };
   }
-  return { result: 'still_valid', summary: `No new version since this comment (still ${label(cur)}), so it still applies.`, evidence: [`Current: ${label(cur)}.`], checked_at: at };
+  return { result: 'still_valid', summary: `The asset hasn\u2019t been updated since this comment was left (it\u2019s still ${label(cur)}), so the comment still needs dealing with.`, evidence: [`Current: ${label(cur)}.`], checked_at: at };
 }
 async function assetValidity(env, request, item) {
   if (!env.ASSET_LIBRARY) return null;
@@ -124,7 +125,7 @@ async function assetValidity(env, request, item) {
   try {
     const res = await env.ASSET_LIBRARY.fetch(new Request('https://assets.overyondrdev.com/api/assets/' + encodeURIComponent(item.asset), {
       headers: { cookie, accept: 'application/json', 'user-agent': 'yondr-feedback' }, signal: AbortSignal.timeout(10_000) }));
-    if (res.status === 404 || res.status === 403) return { status: 200, body: { result: 'cant_tell', summary: 'The Asset Library didn\u2019t show you this asset (archived, or not visible to you).', evidence: [], checked_at: nowIso() } };
+    if (res.status === 404 || res.status === 403) return { status: 200, body: { result: 'cant_tell', summary: 'We couldn\u2019t open this asset to check it (it may have been archived). Have a look and decide.', evidence: [], checked_at: nowIso() } };
     if (!res.ok) return { status: 502, body: { error: `The Asset Library answered ${res.status}. Try again in a minute.` } };
     return { status: 200, body: assetVerdict(item, await res.json()) };
   } catch { return { status: 502, body: { error: 'The Asset Library didn\u2019t answer in time. Try again in a minute.' } }; }

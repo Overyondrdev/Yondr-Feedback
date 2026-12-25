@@ -303,7 +303,11 @@ textarea.input { width: 100%; resize: vertical; min-height: 84px; }
 .commits a { overflow-wrap: anywhere; }
 .pill.v-fixed { background: #dff5c9; color: #245a10; } .pill.v-changed { background: #fff2c2; color: #6b5100; }
 .pill.v-still_valid { background: var(--mist); color: var(--g); } .pill.v-cant_tell { background: #eee; color: #555; }
-.validity.v-changed { border-color: #e6cf7a; } .validity.v-fixed { border-color: #a9d488; }
+.vsum { font-size: 14.5px; line-height: 1.5; }
+.vacts { display: flex; flex-wrap: wrap; gap: 8px; }
+.vhow summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.vhow[open] summary { margin-bottom: 6px; }
+.pill.v-checked { background: var(--y-tint-stone, #eef2e2); color: var(--y-on-stone, #3a4a2a); }
 .s-implementing { background: #e3f0d6; color: #245a10; } .s-later { background: #efe9dc; color: #5b4a1f; }
 .s-rejected { background: #eee; color: #666; } .s-already_fixed { background: #dff5c9; color: #245a10; }
 @media (max-width: 560px) {

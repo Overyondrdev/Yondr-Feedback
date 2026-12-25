@@ -360,6 +360,12 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false)
     if (isAdmin) { sets.push("priority_source = 'admin'", 'priority_reason = NULL'); }
     if (confirm && fb.priority === 'critical' && !fb.priority_confirmed_at) changes.critical_confirmed = { from: false, to: true };
   }
+  // "It still needs work" after a check (owner, 25 Dec 2026): admins keep the item open and the card says who and when.
+  // Stored on the latest check (validity_json.followup); the next check starts fresh.
+  if (isAdmin && b.validity_followup === 'needs_work' && fb.validity_json) {
+    let vj = null; try { vj = JSON.parse(fb.validity_json); } catch { vj = null; }
+    if (vj) { vj.followup = { by: user.email, at: now(), choice: 'needs_work' }; sets.push('validity_json = ?'); args.push(JSON.stringify(vj)); changes.validity_followup = { from: null, to: 'needs_work' }; }
+  }
   if (!sets.length) return err(400, 'Nothing to change');
   await env.DB.prepare(`UPDATE feedback SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...args, now(), id).run();
   await log(env.DB, id, user.email, 'updated', changes);

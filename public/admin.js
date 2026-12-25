@@ -779,14 +779,14 @@
     var verb = { created: 'added feedback', updated: 'updated', commented: 'replied on', noted: 'added a note to', deleted: 'deleted',
       admin_added: 'added an admin', admin_removed: 'removed an admin', setting_changed: 'changed a setting',
       decided: { implement: 'chose Implement for', send_to_team: 'sent to the team:', deny: 'denied', later: 'parked', reject: 'rejected', reopen: 'reopened' }[(a.detail || {}).decision],
-      validity: 'checked “Still valid?” on', ops_progress: 'updated the build of',
+      validity: 'checked whether this is still an issue:', ops_progress: 'updated the build of',
       // Asset review (README "Asset review"): reactions, @mentions, the asset's review state.
       reacted: { '1': 'agreed with', '-1': 'disagreed with', '0': 'took back a reaction on' }[String((a.detail || {}).value)], mentioned: 'mentioned someone on', asked: 'asked a question on',
       review_state: 'set the review state of', review_published: 'published the review of', review_reopened: 'reopened the review of',
       state: 'changed the state of', assigned: 'assigned',
       ops_autofix: { verified: 'marked fixed (auto-fix verified):', reverted: 'reopened (auto-fix reverted):', rejected: 'reopened (auto-fix rejected):' }[(a.detail || {}).event] }[a.action] || a.action;
     var what = a.feedback_id ? '#' + a.feedback_id : /^review_/.test(a.action) && a.detail ? (a.detail.project + ' asset ' + a.detail.asset) : (a.detail && (a.detail.email || a.detail.key)) || '';
-    var extra = a.action === 'validity' && a.detail ? (VALIDITY[a.detail.result] || a.detail.result) + (a.detail.closed ? ' · moved to Already fixed' : '')
+    var extra = a.action === 'validity' && a.detail ? (a.detail.closed ? 'it had been fixed, so it was closed' : '')
       : a.action === 'ops_progress' && a.detail ? stepLabel(a.detail.state)
       : a.action === 'decided' && a.detail && a.detail.state ? stepLabel(a.detail.state)
       : (a.action === 'ops_autofix' || a.action === 'decided') && a.detail && a.detail.status ? 'status → ' + (STATUS[a.detail.status.to] || a.detail.status.to) + (a.detail.remind_on ? ' · remind on ' + a.detail.remind_on : '') + (a.detail.category ? ' · ' + (REJECT[a.detail.category] || a.detail.category) : '')
@@ -877,7 +877,7 @@
       i.validity && i.validity.result !== 'still_valid' ? validityPill(i.validity) : null,
     ]);
   }
-  function validityPill(v) { return h('span', { class: 'pill v-' + v.result, title: v.summary || '', text: 'Still valid? ' + (VALIDITY[v.result] || v.result) }); }
+  function validityPill(v) { return h('span', { class: 'pill v-checked', title: v.summary || '', text: 'Checked ' + checkedOn(v.checked_at) }); }
 
   // ------------------------------------------------------------- board
   function board() {
@@ -1459,7 +1459,7 @@
     S.busy = 'Checking whether this still applies…'; renderDrawer(true);
     api('feedback/' + i.id + '/check', { method: 'POST' }).then(function (nd) {
       S.detail = nd; S.busy = null; renderDrawer(true); sync();
-      toast(nd.item.status === 'already_fixed' ? 'Already fixed: moved out of review' : 'Checked: ' + (VALIDITY[nd.item.validity_state] || nd.item.validity_state));
+      toast(nd.item.status === 'already_fixed' ? 'Checked: it\u2019s been fixed, so it was closed' : 'Checked');
     }).catch(function (e) { S.busy = null; renderDrawer(true); toast(e.message); });
   }
   function decisionArea(i) {
@@ -1610,18 +1610,30 @@
     ]);
   }
   // "Still valid?": the latest check, its evidence and time; Check again.
+  // "Still valid?" in plain words (owner, 25 Dec 2026: "the text shown after the check needs to be written for someone with
+  // no code experience … Changed shouldn't be the tag … just say checked with a date and then provide a summary and the
+  // ability to close it or they need to address it further"). No verdict tag: the date, what was found, two choices.
+  function checkedOn(iso) { var d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
   function validityCard(i) {
     var v = i.validity;
-    var kids = [h('div', { class: 'vhead' }, [h('span', { class: 'fl', text: 'Still valid?' }),
-      v ? h('span', { class: 'pill v-' + v.result, text: VALIDITY[v.result] || v.result }) : h('span', { class: 'meta', text: 'Not checked yet' }),
-      v ? h('span', { class: 'meta', text: 'checked ' + ago(v.checked_at) }) : null,
+    var open = CLOSED.indexOf(i.status) < 0;
+    var fu = v && v.followup;
+    var kids = [h('div', { class: 'vhead' }, [h('span', { class: 'fl', text: v ? 'Checked ' + checkedOn(v.checked_at) : 'Is this still an issue?' }),
       h('button', { type: 'button', class: 'btn sm', text: v ? 'Check again' : 'Check now', onclick: function () { checkAgain(i); } })])];
-    if (v && v.summary) kids.push(h('p', { text: v.summary }));
-    if (v && v.evidence && v.evidence.length) kids.push(h('ul', { class: 'evidence' }, v.evidence.map(function (e) { return h('li', { text: e }); })));
-    if (v && v.commits && v.commits.length) kids.push(h('div', { class: 'commits' }, v.commits.map(function (c) {
-      return c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener', text: c.sha + ' · ' + clipWords(c.message, 60) + ' · ' + String(c.date).slice(0, 10) }) : null;
-    })));
-    return h('div', { class: 'validity' + (v ? ' v-' + v.result : '') }, kids);
+    if (!v) kids.push(h('p', { class: 'meta', text: 'Check whether this has been dealt with since it was reported.' }));
+    if (v && v.summary) kids.push(h('p', { class: 'vsum', text: v.summary }));
+    if (v && open && !fu) kids.push(h('div', { class: 'vacts' }, [
+      h('button', { type: 'button', class: 'btn primary sm', text: 'Close it: it\u2019s resolved', onclick: function () { patchItem(i, { status: 'done' }, 'Closed as resolved'); } }),
+      h('button', { type: 'button', class: 'btn sm', text: 'It still needs work', onclick: function () { patchItem(i, { validity_followup: 'needs_work' }, 'Kept open: still needs work'); } })]));
+    if (v && fu) kids.push(h('p', { class: 'meta', text: 'Kept open by ' + name(fu.by) + ' on ' + checkedOn(fu.at) + ': it still needs work.' }));
+    var how = [].concat(v && v.evidence ? v.evidence : []);
+    if (v && (how.length || (v.commits && v.commits.length))) kids.push(h('details', { class: 'vhow' }, [h('summary', { text: 'How this was checked' }),
+      how.length ? h('ul', { class: 'evidence' }, how.map(function (e) { return h('li', { text: e }); })) : null,
+      v.commits && v.commits.length ? h('div', { class: 'commits' }, v.commits.map(function (c) { return c.url ? h('a', { href: c.url, target: '_blank', rel: 'noopener', text: clipWords(c.message, 70) + ' · ' + String(c.date).slice(0, 10) }) : null; })) : null]));
+    return h('div', { class: 'validity' }, kids);
+  }
+  function patchItem(i, body, okMsg) {
+    api('feedback/' + i.id, { method: 'PATCH', body: body }).then(function (nd) { S.detail = nd; renderDrawer(true); sync(); toast(okMsg); }).catch(function (e) { toast(e.message); });
   }
   function browser(ua) {
     var b = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';

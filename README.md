@@ -494,6 +494,13 @@ Later) to **Already fixed** (`already_fixed`): never deleted, under its own filt
 The author gets *"This was already fixed. Thanks!"* as a reply (in the app; *Emails to people*). Changed and Can't tell stay in review,
 flagged on the item and in the Inbox row.
 
+
+**How it reads** (owner, 25 Dec 2026: written for someone with no code experience; no verdict tag): the item shows
+**Checked <date>**, a plain summary of what was found about this issue, and two choices while it is open: **Close it:
+it's resolved** (status Done) and **It still needs work** (kept open; the card says who decided and when,
+`validity_json.followup`; the next check starts fresh). The technical evidence (changes, links) is folded under *How
+this was checked*. Inbox rows show a neutral "Checked <date>" chip. The stored result (`fixed` / `changed` /
+`still_valid` / `cant_tell`) is unchanged and still drives Already fixed.
 **Comments on Asset Library assets** (25 Dec 2026) are checked differently: a deck or flyer isn't code, so the repository
 check could only say Can't tell. **Check again** asks the Asset Library, as the person, for the asset's current version
 (service binding `ASSET_LIBRARY`): a newer version than the one the comment was made on (or, for a general comment, one
