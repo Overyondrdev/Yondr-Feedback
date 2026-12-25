@@ -346,6 +346,13 @@ async function updateFeedback(id, req, env, user, isAdmin, ctx, isOwner = false)
     sets.push(`${k} = ?`); args.push(v);
     changes[k] = { from: k === 'tags' ? JSON.parse(fb.tags) : fb[k], to: k === 'tags' ? JSON.parse(v) : v };
   }
+  // Critical is "really critical" only once an admin set or confirmed it (owner, 25 Dec 2026): an admin choosing Critical
+  // (again) confirms it; any other priority change, or the author editing it, clears the confirmation.
+  if ('priority' in b && PRIORITIES.includes(b.priority)) {
+    const confirm = isAdmin && b.priority === 'critical';
+    sets.push('priority_confirmed_by = ?', 'priority_confirmed_at = ?'); args.push(confirm ? user.email : null, confirm ? now() : null);
+    if (confirm && fb.priority === 'critical' && !fb.priority_confirmed_at) changes.critical_confirmed = { from: false, to: true };
+  }
   if (!sets.length) return err(400, 'Nothing to change');
   await env.DB.prepare(`UPDATE feedback SET ${sets.join(', ')}, updated_at = ? WHERE id = ?`).bind(...args, now(), id).run();
   await log(env.DB, id, user.email, 'updated', changes);

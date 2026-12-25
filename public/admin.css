@@ -519,3 +519,10 @@ details.km-sec > summary::-webkit-details-marker { display: none; }
 }
 @media (max-width: 640px) { .km-tools > * { min-width: 0; } .km-tools { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .km-views { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 24px; } }
+
+/* Critical only when confirmed (owner, 25 Dec 2026) */
+.km-it.km-p-check { border-left-color: #e0a100; }
+.km-prio-check { background: #fff; color: #8a5a00; box-shadow: inset 0 0 0 1.5px #e0a100; text-transform: none; letter-spacing: 0; }
+.crit-check { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: #fff6dc; border: 1.5px solid #e0a100; }
+.crit-check p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
+.crit-acts { display: flex; flex-wrap: wrap; gap: 8px; }

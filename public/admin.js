@@ -571,6 +571,9 @@
   // and one quiet line of where / who / when. Quick views on top; the finer filters sit behind "More filters".
   var KM_STALE = 14 * 864e5;
   function kmOpen(i) { return CLOSED.indexOf(i.status) < 0; }
+  /** Critical counts only once an admin set or confirmed it (owner, 25 Dec 2026); a sender's critical is "check". */
+  function kmCritical(i) { return i.priority === 'critical' && !!i.priority_confirmed_at; }
+  function kmRank(i) { return kmCritical(i) ? 0 : i.priority === 'critical' || i.priority === 'high' ? 1 : i.priority === 'normal' ? 2 : 3; }
   function kmStale(i) { return kmOpen(i) && Date.now() - new Date(i.updated_at || i.created_at).getTime() > KM_STALE; }
   function kmUrgent(i) { return kmOpen(i) && (i.priority === 'critical' || i.priority === 'high'); }
   function kmAttention(i) { return kmUrgent(i) || kmStale(i); }
@@ -578,10 +581,12 @@
   function kmRow(i, dlg) {
     var last = dlg.__lastId === i.id; // the item you last opened from here (owner, 25 Dec 2026)
     var where = i.asset ? (i.asset_label || i.asset) : (i.path || '/');
-    return h('li', {}, [h('button', { class: 'km-it km-p-' + i.priority + (kmOpen(i) ? '' : ' km-closed') + (last ? ' km-last' : ''), type: 'button', 'data-km-id': i.id,
+    return h('li', {}, [h('button', { class: 'km-it km-p-' + (i.priority === 'critical' && !kmCritical(i) ? 'check' : i.priority) + (kmOpen(i) ? '' : ' km-closed') + (last ? ' km-last' : ''), type: 'button', 'data-km-id': i.id,
       'aria-description': last ? 'Last opened' : null, onclick: function () { parkDialog(dlg, i.id); openItem(i.id); } }, [
       h('span', { class: 'km-main' }, [
-        h('span', { class: 'km-title' }, [i.priority === 'critical' || i.priority === 'high' ? h('span', { class: 'km-prio km-prio-' + i.priority, text: PRIORITY[i.priority] }) : null,
+        h('span', { class: 'km-title' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', title: 'Critical, confirmed by ' + name(i.priority_confirmed_by), text: 'Critical' })
+          : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', title: 'The sender marked this critical; an admin hasn\u2019t confirmed it', text: 'Marked critical \u00b7 check' })
+          : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
           h('span', { text: clipWords(i.title || i.message, 180) })]),
         h('span', { class: 'km-sub' }, [h('b', { text: '#' + i.id }), ' · ' + (TYPES[i.type] || i.type) + ' · ' + projectName(projectOf(i)) + ' · ' + where + ' · ' + name(i.author_email) + ' · ' + ago(i.created_at),
           kmStale(i) ? h('span', { class: 'km-stale', text: ' · No change for ' + kmAge(i) }) : null]),
@@ -640,7 +645,7 @@
     var byS = {
       new: function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); },
       old: function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); },
-      urgent: function (a, b) { return (KM_PRIO[a.priority] - KM_PRIO[b.priority]) || (kmStale(b) - kmStale(a)) || b.score - a.score || String(b.created_at).localeCompare(String(a.created_at)); },
+      urgent: function (a, b) { return (kmRank(a) - kmRank(b)) || (kmStale(b) - kmStale(a)) || b.score - a.score || String(b.created_at).localeCompare(String(a.created_at)); },
       votes: function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; },
       talk: function (a, b) { return b.comment_count - a.comment_count || b.score - a.score; },
     };
@@ -1277,6 +1282,14 @@
       return h('label', {}, [label, s]);
     }
     body.appendChild(decisionArea(i));
+    // Sent as critical but not confirmed (owner, 25 Dec 2026: "if it's critical then it's really critical").
+    if (i.priority === 'critical' && !i.priority_confirmed_at) body.appendChild(h('div', { class: 'crit-check', role: 'note' }, [
+      h('p', {}, [h('b', { text: 'Marked critical by the sender. Is it really critical?' }), ' It shows as Critical only once an admin confirms it.']),
+      h('div', { class: 'crit-acts' }, [
+        h('button', { class: 'btn primary', type: 'button', text: 'Yes, it\u2019s critical', onclick: function () { patch('priority', 'critical'); } }),
+        h('button', { class: 'btn', type: 'button', text: 'Make it high', onclick: function () { patch('priority', 'high'); } }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'Make it normal', onclick: function () { patch('priority', 'normal'); } })]),
+    ]));
     var ownerField = personInput({ placeholder: 'Unassigned', title: i.assignee ? name(i.assignee) : 'Type a name to assign; clear to unassign' }, i.assignee, function (v) { patch('assignee', v); });
     body.appendChild(h('div', { class: 'controls' }, [
       select('status', 'Status', statusChoices(i.status), i.status), select('priority', 'Priority', PRIORITY, i.priority),

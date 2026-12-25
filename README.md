@@ -517,6 +517,10 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
   (folded). Each row leads with what was said (a CRITICAL / HIGH label and a coloured edge for urgent items), with status,
   comments, agree score and owner on the right and one quiet line of number, type, project, page, person and time.
   Quick views on top (All, Needs attention, Open, Closed, with counts); the finer filters are under **More filters**.
+  **Critical means confirmed**: anyone can mark their feedback critical, but it shows as CRITICAL (red) only once an admin
+  sets or confirms it (`priority_confirmed_by` / `priority_confirmed_at`; choosing Critical in the panel confirms it, any
+  other priority change or the author editing it clears it). Until then it reads "Marked critical · check" (amber) and the
+  item's panel asks: Yes, it's critical / Make it high / Make it normal. The Ops `feedback_critical` alert is unchanged.
   Each list has a **search box** (words, #number, person, page or asset) and **filters** that only offer what is in the
   list, with counts (status incl. Open / Closed, project, type, priority) plus **Sort** (newest, most urgent, most agreed,
   most discussed, oldest) and **Clear**. Theme "See all" lists use the same search and filters.
@@ -770,6 +774,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `email_asks` (2026-12) | Every ask (`question` / `assigned` / `review`, `ref`, `recipient`, `asker`, `asked_at`), unique per ask and person; `reminders` (≤ 2), `reminded_at`, `overdue_at`, `done_at`. Never deleted |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
+| `feedback` (2026-12) | Critical confirmed: `priority_confirmed_by`, `priority_confirmed_at` (set when an admin chooses Critical; cleared by any other priority change or the author's edit). `migrations/0012_priority_confirmed.sql` |
 | `mentions` (2026-12) | Asset review: people @mentioned on a thread (`feedback_id`, `email`, `by_email`, `comment_id`); they may then see and reply to it |
 | `review_rounds`, `round_reviewers` (2026-12) | Review rounds: one per asset version (`number`, `version`, `state`, `due_at`, `require_reviewers`, `summary`, `closed_at`, `outcome`) and their named reviewers (`email`, `decision`, `decided_at`, `reminded_at`). `notify_prefs.digest`, `digest_sent_at`: the daily digest. `migrations/0010_review_rounds.sql` |
 | `asset_reviews` (2026-12) | Asset review: an asset's review state (`project`, `asset`, `state` in_review / changes_requested / approved, `summary`, `version`, `updated_by`, `updated_at`) and its latest digest (`digest_json`, `digest_at`). `feedback.anchor_carry`: versions a thread was carried forward to. `migrations/0009_asset_review.sql` |
