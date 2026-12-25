@@ -532,8 +532,11 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
   Critical? to confirm, a fix ready for approval, the builder's questions, a changed page), **New since your last visit**
   (the start of your previous visit in this browser, `localStorage yfb.lastVisit`; the last 7 days the first time) and
   **Where it comes from** (the three places with the most open feedback, with the AI theme most of it belongs to, or its
-  most common kinds). Each card lists up to three items; *See all* and each place open the items dialog. The counters below
-  are the fallback while the full list loads.
+  most common kinds). They are **one card with four tabs** (owner: "all four … can be a single popup with different
+  tabs"; arrow keys move between tabs; the tab you last chose is kept, else Waiting on you when something waits): the open
+  tab lists its items or places in two rows that scroll sideways (arrows when there are more); *See all* and each place
+  open the items dialog. The counters are the fallback
+  while the full list loads.
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.
   Lists are grouped: **Needs attention** (open and critical/high, or no change for 2 weeks), **Open**, and **Closed**

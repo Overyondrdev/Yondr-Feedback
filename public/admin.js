@@ -470,6 +470,7 @@
   })();
   function placeOf(i) { return projectName(projectOf(i)) + ' \u00b7 ' + (i.asset ? (i.asset_label || i.asset) : (i.path || '/')); }
   function age(iso) { return ago(iso).replace(/ ago$/, ''); }
+  var OV = { tab: null }; // the Overview's open tab, kept across refreshes
   function pulse(all) {
     var now = Date.now(), WEEK = 7 * 864e5;
     var isOpen = function (i) { return CLOSED.indexOf(i.status) < 0; };
@@ -497,7 +498,7 @@
     var places = {};
     open.forEach(function (i) { var k = placeOf(i); (places[k] = places[k] || []).push(i); });
     var themes = (S.summary && S.summary.content && S.summary.content.themes) || [];
-    var topPlaces = Object.keys(places).sort(function (a, b) { return places[b].length - places[a].length; }).slice(0, 3).map(function (k) {
+    var topPlacesFor = function (keys) { return keys.map(function (k) {
       var ids = places[k].map(function (i) { return i.id; });
       var best = null, bestN = 0;
       themes.forEach(function (t) { var n = (t.item_ids || []).filter(function (x) { return ids.indexOf(x) >= 0; }).length; if (n > bestN) { best = t; bestN = n; } });
@@ -508,33 +509,71 @@
       var about = types[order[0]] * 2 > places[k].length ? 'Mostly ' + lab(order[0])
         : order.length > 1 ? (TYPES[order[0]] || order[0]) + ' and ' + lab(order[1]) : (TYPES[order[0]] || order[0]);
       return { label: k, items: places[k], about: best ? best.title : about };
-    });
+    }); };
     var row = function (i, meta) {
       return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { openItem(i.id); } }, [
         h('span', { class: 'pc-t' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', text: 'Critical' }) : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', text: 'Critical?' }) : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
           clipWords(i.title || i.message, 90)]),
         h('span', { class: 'pc-m', text: meta(i) })])]);
     };
-    var card = function (cls, title, n, hint, list, meta, all2, empty) {
-      return h('section', { class: 'card pc ' + cls, 'aria-label': title }, [
-        h('div', { class: 'pc-h' }, [h('h2', { text: title }), h('span', { class: 'pc-n', text: String(n) })]),
-        hint ? h('p', { class: 'pc-hint', text: hint }) : null,
-        list.length ? h('ul', { class: 'pc-list' }, list.slice(0, 3).map(function (i) { return row(i, meta); })) : h('p', { class: 'pc-empty', text: empty }),
-        n > 3 ? h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + n, onclick: function () { idsModal(title, all2.map(function (i) { return i.id; })); } }) : null]);
-    };
-    var where = h('section', { class: 'card pc pc-where', 'aria-label': 'Where it comes from' }, [
-      h('div', { class: 'pc-h' }, [h('h2', { text: 'Where it comes from' }), h('span', { class: 'pc-n', text: String(Object.keys(places).length) })]),
-      h('p', { class: 'pc-hint', text: 'Places with the most open feedback' }),
-      topPlaces.length ? h('ul', { class: 'pc-list' }, topPlaces.map(function (pl) {
-        return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { idsModal(pl.label, pl.items.map(function (i) { return i.id; })); } }, [
-          h('span', { class: 'pc-t' }, [h('span', { class: 'pc-count', text: String(pl.items.length) }), pl.label]),
-          h('span', { class: 'pc-m', text: pl.about })])]);
-      })) : h('p', { class: 'pc-empty', text: 'No open feedback.' })]);
-    return h('div', { class: 'pulse' }, [line, h('div', { class: 'pc-grid' }, [
-      card('pc-att', 'Needs attention', att.length, 'Critical or high, or no change for 2 weeks', att, function (i) { return placeOf(i) + ' \u00b7 ' + (kmStale(i) ? 'no change for ' + kmAge(i) : age(i.created_at)); }, att, 'Nothing urgent. Good.'),
-      card('pc-wait', 'Waiting on you', waits.length, 'Decisions only an admin can make', waits, function (i) { return waitWhy(i) + ' \u00b7 ' + placeOf(i); }, waits, 'Nothing waiting on you.'),
-      card('pc-new', lastVisit ? 'New since your last visit' : 'New this week', fresh.length, lastVisit ? 'Since ' + checkedOn(lastVisit) : null, fresh, function (i) { return name(i.author_email) + ' \u00b7 ' + placeOf(i) + ' \u00b7 ' + age(i.created_at); }, fresh, 'Nothing new since you last looked.'),
-      where])]);
+    // Owner, 25 Dec 2026: "all four … can be a single popup with different tabs". One card, four tabs; the open tab lists
+    // up to six items (places for Where it comes from) and See all opens the items dialog. The tab you last chose is kept.
+    // Two rows that scroll sideways when there are more (owner, 25 Dec 2026: "make it two rows and side scrolling for added issues").
+    var SHOW = 60;
+    var tabs = [
+      { k: 'att', label: 'Needs attention', n: att.length, hint: 'Critical or high, or no change for 2 weeks', empty: 'Nothing urgent. Good.',
+        list: att, meta: function (i) { return placeOf(i) + ' \u00b7 ' + (kmStale(i) ? 'no change for ' + kmAge(i) : age(i.created_at)); } },
+      { k: 'wait', label: 'Waiting on you', n: waits.length, hint: 'Decisions only an admin can make', empty: 'Nothing waiting on you.',
+        list: waits, meta: function (i) { return waitWhy(i) + ' \u00b7 ' + placeOf(i); } },
+      { k: 'new', label: lastVisit ? 'New since your last visit' : 'New this week', n: fresh.length, hint: lastVisit ? 'Since ' + checkedOn(lastVisit) : 'The last 7 days', empty: 'Nothing new since you last looked.',
+        list: fresh, meta: function (i) { return name(i.author_email) + ' \u00b7 ' + placeOf(i) + ' \u00b7 ' + age(i.created_at); } },
+      { k: 'where', label: 'Where it comes from', n: Object.keys(places).length, hint: 'Places with the most open feedback', empty: 'No open feedback.', places: true },
+    ];
+    var saved = null; try { saved = localStorage.getItem('yfb.overviewTab'); } catch (e) { /* private mode */ }
+    if (!OV.tab) OV.tab = tabs.some(function (t) { return t.k === saved; }) ? saved : waits.length ? 'wait' : 'att';
+    var panel = h('div', { class: 'ov-panel', role: 'tabpanel', id: 'ov-panel', tabindex: '0' });
+    var bar = h('div', { class: 'ov-tabs', role: 'tablist', 'aria-label': 'Feedback at a glance' });
+    function draw() {
+      var t = tabs.filter(function (x) { return x.k === OV.tab; })[0];
+      [].forEach.call(bar.children, function (b) { var on = b.dataset.k === OV.tab; b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
+      panel.setAttribute('aria-labelledby', 'ov-tab-' + t.k);
+      panel.innerHTML = '';
+      panel.appendChild(h('p', { class: 'pc-hint', text: t.hint }));
+      if (t.places) {
+        var all3 = Object.keys(places).sort(function (a, b) { return places[b].length - places[a].length; }).slice(0, SHOW);
+        var list3;
+        var top = topPlacesFor(all3);
+        panel.appendChild(top.length ? scroller(list3 = h('ul', { class: 'pc-list ov-list' }, top.map(function (pl) {
+          return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { idsModal(pl.label, pl.items.map(function (i) { return i.id; })); } }, [
+            h('span', { class: 'pc-t' }, [h('span', { class: 'pc-count', text: String(pl.items.length) }), pl.label]), h('span', { class: 'pc-m', text: pl.about })])]);
+        }))) : h('p', { class: 'pc-empty', text: t.empty }));
+        return;
+      }
+      panel.appendChild(t.list.length ? scroller(h('ul', { class: 'pc-list ov-list' }, t.list.slice(0, SHOW).map(function (i) { return row(i, t.meta); }))) : h('p', { class: 'pc-empty', text: t.empty }));
+      if (t.n > 4) panel.appendChild(h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + t.n, onclick: function () { idsModal(t.label, t.list.map(function (i) { return i.id; })); } }));
+    }
+    // The list scrolls sideways (two rows); arrows appear only when it overflows and disable at the ends.
+    function scroller(ul) {
+      ul.setAttribute('tabindex', '0'); ul.setAttribute('aria-label', 'Items: scroll sideways for more');
+      var step = function (d) { ul.scrollBy({ left: d * Math.max(260, ul.clientWidth * 0.85), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+      var prev = h('button', { type: 'button', class: 'btn ghost ov-arrow', 'aria-label': 'Scroll left', html: '\u2039', onclick: function () { step(-1); } });
+      var next = h('button', { type: 'button', class: 'btn ghost ov-arrow', 'aria-label': 'Scroll right', html: '\u203a', onclick: function () { step(1); } });
+      var ctl = h('div', { class: 'ov-ctl' }, [prev, next]);
+      var upd = function () { var over = ul.scrollWidth > ul.clientWidth + 4; ctl.hidden = !over; prev.disabled = ul.scrollLeft < 4; next.disabled = ul.scrollLeft + ul.clientWidth >= ul.scrollWidth - 4; };
+      ul.addEventListener('scroll', upd, { passive: true });
+      setTimeout(upd, 0); window.addEventListener('resize', upd);
+      return h('div', { class: 'ov-scroll' }, [ul, ctl]);
+    }
+    tabs.forEach(function (t, k) {
+      bar.appendChild(h('button', { type: 'button', role: 'tab', id: 'ov-tab-' + t.k, class: 'ov-tab' + (t.k === 'att' && t.n ? ' is-alert' : ''), 'data-k': t.k, 'aria-controls': 'ov-panel',
+        onclick: function () { OV.tab = t.k; try { localStorage.setItem('yfb.overviewTab', t.k); } catch (e) { /* ignore */ } draw(); },
+        onkeydown: function (e) {
+          var d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d) return;
+          e.preventDefault(); var nx = tabs[(k + d + tabs.length) % tabs.length]; OV.tab = nx.k; draw(); bar.querySelector('[data-k="' + nx.k + '"]').focus();
+        } }, [h('span', { text: t.label }), h('span', { class: 'ov-n', text: String(t.n) })]));
+    });
+    draw();
+    return h('div', { class: 'pulse' }, [line, h('section', { class: 'card ov', 'aria-label': 'Feedback at a glance' }, [bar, panel])]);
   }
   function overview() {
     var st = S.stats;
