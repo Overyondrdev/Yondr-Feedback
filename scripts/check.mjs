@@ -73,6 +73,22 @@ for (const f of files.filter((f) => /^src\/.*\.js$/.test(f))) {
 // 6. Secrets in tracked files (API keys, tokens, webhook URLs, private keys): scripts/secret-scan.mjs, also run alone.
 problems.push(...scanRepo(ROOT).problems);
 
+// One name, one function (25 Dec 2026: a second `function progress` in admin.js silently replaced the first and the
+// dashboard failed to load). Function declarations in the same scope of a browser script override each other without
+// an error, so a top-level name may be declared only once per file.
+for (const f of ['public/admin.js', 'public/widget.js', 'public/email.js']) {
+  let src; try { src = readFileSync(f, 'utf8'); } catch { continue; }
+  const seen = new Map();
+  src.split('\n').forEach((line, n) => {
+    // The file's top-level functions (inside its one wrapping IIFE: two spaces), where a clash replaces the other.
+    const m = /^( {2})function\s+([A-Za-z_$][\w$]*)\s*\(/.exec(line);
+    if (!m) return;
+    const key = m[2];
+    if (seen.has(key)) problems.push(`${f}:${n + 1}: function ${m[2]} is already declared at line ${seen.get(key)}; the later one silently replaces it. Rename one.`);
+    else seen.set(key, n + 1);
+  });
+}
+
 if (problems.length) {
   console.error(problems.map((p) => '✗ ' + p).join('\n'));
   process.exit(1);

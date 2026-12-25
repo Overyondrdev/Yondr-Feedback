@@ -617,36 +617,59 @@
     }
     mainEl.appendChild(sumCard);
 
-    var statusBar = h('div', { class: 'bar' });
-    var legend = h('div', { class: 'legend' });
-    Object.keys(STATUS).forEach(function (s) {
-      var n = st.byStatus[s] || 0; if (!n) return;
-      statusBar.appendChild(h('span', { style: 'width:' + (100 * n / st.total) + '%;background:' + STATUS_COLORS[s], title: STATUS[s] + ': ' + n }));
-      legend.appendChild(h('span', {}, [h('i', { style: 'background:' + STATUS_COLORS[s] }), STATUS[s] + ' ' + n]));
-    });
-    var max = Math.max.apply(null, st.byDay.map(function (d) { return d.n; }).concat([1]));
-    var days = []; for (var i = 29; i >= 0; i--) { var k = new Date(Date.now() - i * 864e5).toISOString().slice(0, 10); var f = st.byDay.filter(function (d) { return d.k === k; })[0]; days.push({ k: k, n: f ? f.n : 0 }); }
-    mainEl.appendChild(h('div', { class: 'grid two', style: 'margin-bottom:16px' }, [
-      h('div', { class: 'card' }, [h('h2', { text: 'Pipeline' }), statusBar, legend,
-        h('div', { class: 'sec', text: 'New feedback · last 30 days' }),
-        h('div', { class: 'spark' }, days.map(function (d) { return h('span', { style: 'height:' + (100 * d.n / max) + '%', title: d.k + ': ' + d.n }); }))]),
-      h('div', { class: 'card' }, [h('h2', { text: 'By project' }), rows(st.byProject || st.bySite, projectLabels(Object.keys(st.byProject || st.bySite))),
-        h('div', { class: 'sec', text: 'By type' }), rows(st.byType, TYPES)]),
-    ]));
-    var top = h('div', { class: 'rows' });
-    st.topVoted.forEach(function (t) {
-      top.appendChild(h('div', { class: 'feed' }, [h('div', { class: 'ev' }, [h('span', { class: 'avatar', style: 'background:var(--l)', text: (t.score > 0 ? '+' : '') + t.score }),
-        h('div', {}, [h('span', { class: 'clickable', role: 'button', tabindex: '0', text: '#' + t.id + ' ' + clipWords(t.title || t.message, 120), onclick: function () { openItem(t.id); }, onkeydown: activate }), ' ', statusPill(t.status)])])]));
-    });
+    // Below What matters most (owner, 25 Dec 2026: "not formatted well … taking up unnecessary space … needs to be
+    // rethought"). Two compact panels that answer questions you act on, and the activity feed folded away. By project,
+    // pages and the pipeline bar repeated the tabs above, so they are gone.
+    if (S.all) mainEl.appendChild(overviewHealth(S.all, st));
+  }
+  function overviewHealth(all, st) {
+    var now = Date.now(), DAY = 864e5, WEEK = 7 * DAY;
+    var isOpen = function (i) { return CLOSED.indexOf(i.status) < 0; };
+    var open = all.filter(isOpen), closed = all.filter(function (i) { return !isOpen(i); });
+    // 1. Are we keeping up? New vs closed per week, last 8 weeks (closed = its last update).
+    var weeks = [];
+    for (var w = 7; w >= 0; w--) {
+      var from = now - (w + 1) * WEEK, to = now - w * WEEK;
+      weeks.push({ label: w === 0 ? 'This week' : w === 1 ? 'Last week' : w + ' weeks ago',
+        n: all.filter(function (i) { var t = Date.parse(i.created_at); return t >= from && t < to; }).length,
+        c: closed.filter(function (i) { var t = Date.parse(i.updated_at || i.created_at); return t >= from && t < to; }).length });
+    }
+    var max = Math.max.apply(null, weeks.map(function (x) { return Math.max(x.n, x.c); }).concat([1]));
+    var chart = h('div', { class: 'kp-chart', role: 'img', 'aria-label': 'New and closed per week, last 8 weeks: ' + weeks.map(function (x) { return x.label + ' ' + x.n + ' new, ' + x.c + ' closed'; }).join('; ') },
+      weeks.map(function (x) {
+        return h('div', { class: 'kp-wk', title: x.label + ': ' + x.n + ' new, ' + x.c + ' closed' }, [
+          h('div', { class: 'kp-bars' }, [h('span', { class: 'kp-new', 'data-h': String(Math.round(100 * x.n / max)) }), h('span', { class: 'kp-done', 'data-h': String(Math.round(100 * x.c / max)) })])]);
+      }));
+    chart.querySelectorAll('[data-h]').forEach(function (b) { b.style.height = Math.max(2, +b.dataset.h) + '%'; });
+    var days = closed.map(function (i) { return (Date.parse(i.updated_at || i.created_at) - Date.parse(i.created_at)) / DAY; }).filter(function (d) { return d >= 0; }).sort(function (a, b) { return a - b; });
+    var median = days.length ? days[Math.floor(days.length / 2)] : null;
+    var oldest = open.slice().sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); })[0];
+    var unowned = open.filter(function (i) { return !i.assignee; });
+    var stat = function (v, k, onclick) { return h(onclick ? 'button' : 'div', { class: 'kp-stat', type: onclick ? 'button' : null, onclick: onclick || null }, [h('b', { text: v }), h('span', { text: k })]); };
+    var nNew = weeks[7].n, nDone = weeks[7].c;
+    var verdict = nDone >= nNew ? 'Keeping up: as much closed as came in this week.' : (nNew - nDone) + ' more came in than were closed this week.';
+    var keep = h('section', { class: 'card kp', 'aria-label': 'Are we keeping up?' }, [
+      h('h2', { text: 'Are we keeping up?' }), h('p', { class: 'kp-verdict', text: verdict }),
+      chart, h('div', { class: 'kp-key' }, [h('span', {}, [h('i', { class: 'kp-new' }), 'New']), h('span', {}, [h('i', { class: 'kp-done' }), 'Closed']), h('span', { class: 'kp-span', text: 'Last 8 weeks' })]),
+      h('div', { class: 'kp-stats' }, [
+        stat(median == null ? '\u2014' : median < 1 ? 'Same day' : Math.round(median) + ' days', 'Typical time to close'),
+        stat(oldest ? (function (t) { return t.charAt(0).toUpperCase() + t.slice(1); })(age(oldest.created_at)) : '\u2014', 'Oldest open item', oldest ? function () { openItem(oldest.id); } : null),
+        stat(String(unowned.length), 'Open with no owner', unowned.length ? function () { idsModal('Open with no owner', unowned.map(function (i) { return i.id; })); } : null)])]);
+    // 2. What the team agrees on: the most agreed open items.
+    var agreed = open.filter(function (i) { return i.score > 0; }).sort(function (a, b) { return b.score - a.score || b.comment_count - a.comment_count; });
+    var agree = h('section', { class: 'card kp', 'aria-label': 'What the team agrees on' }, [
+      h('h2', { text: 'What the team agrees on' }), h('p', { class: 'kp-verdict', text: 'Open items with the most agreement' }),
+      agreed.length ? h('ol', { class: 'kp-agree' }, agreed.slice(0, 5).map(function (i) {
+        return h('li', {}, [h('button', { type: 'button', class: 'pc-row kp-row', onclick: function () { openItem(i.id); } }, [
+          h('span', { class: 'kp-score', text: '+' + i.score }),
+          h('span', { class: 'kp-txt' }, [h('span', { class: 'pc-t', text: clipWords(i.title || i.message, 100) }), h('span', { class: 'pc-m', text: placeOf(i) + ' \u00b7 ' + (STATUS[i.status] || i.status) })])])]);
+      })) : h('p', { class: 'pc-empty', text: 'Nobody has agreed with an open item yet. Agree on items in their panel to rank them here.' }),
+      agreed.length > 5 ? h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + agreed.length, onclick: function () { idsModal('What the team agrees on', agreed.map(function (i) { return i.id; })); } }) : null]);
+    // 3. Latest activity, folded.
     var feed = h('div', { class: 'feed' });
-    st.recent.forEach(function (a) { feed.appendChild(event(a)); });
-    mainEl.appendChild(h('div', { class: 'grid three' }, [
-      h('div', { class: 'card' }, [h('h2', { text: 'Most agreed' }), st.topVoted.length ? top : h('p', { class: 'meta', text: 'No votes yet.' })]),
-      h('div', { class: 'card' }, [h('h2', { text: 'Pages with most feedback' }), pageRows(st.topPages),
-        (st.topAssets || []).length ? h('div', { class: 'sec', text: 'Assets with most feedback' }) : null,
-        (st.topAssets || []).length ? assetRows(st.topAssets.slice(0, 8)) : null]),
-      h('div', { class: 'card' }, [h('h2', { text: 'Latest activity' }), feed]),
-    ]));
+    (st.recent || []).forEach(function (a) { feed.appendChild(event(a)); });
+    var act = h('details', { class: 'card kp-act' }, [h('summary', {}, [h('b', { text: 'Latest activity' }), h('span', { class: 'meta', text: (st.recent || []).length ? ' \u00b7 ' + (st.recent[0] ? name(st.recent[0].actor) + ' ' + ago(st.recent[0].created_at) : '') : '' })]), feed]);
+    return h('div', { class: 'kp-wrap' }, [h('div', { class: 'kp-grid' }, [keep, agree]), act]);
   }
   // Each stat opens what it counts in a dialog (owner, 24 Dec 2026: "the stat blocks at the top of the page should open
   // what they are referencing in a modal"). Choosing an item opens it as everywhere else.
