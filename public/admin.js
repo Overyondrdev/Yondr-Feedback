@@ -457,6 +457,85 @@
   }
 
   // ------------------------------------------------------------- overview
+  // ---- the Overview's four cards (owner, 25 Dec 2026)
+  var LAST_VISIT_KEY = 'yfb.lastVisit';
+  // "Your last visit" = the start of the previous visit: a reload within an hour keeps the same baseline.
+  var lastVisit = (function () {
+    try {
+      var seen = localStorage.getItem(LAST_VISIT_KEY), base = localStorage.getItem(LAST_VISIT_KEY + '.base'), now = Date.now();
+      if (!seen || now - Date.parse(seen) > 36e5) { base = seen; localStorage.setItem(LAST_VISIT_KEY + '.base', base || ''); }
+      localStorage.setItem(LAST_VISIT_KEY, new Date(now).toISOString());
+      return base || null;
+    } catch (e) { return null; }
+  })();
+  function placeOf(i) { return projectName(projectOf(i)) + ' \u00b7 ' + (i.asset ? (i.asset_label || i.asset) : (i.path || '/')); }
+  function age(iso) { return ago(iso).replace(/ ago$/, ''); }
+  function pulse(all) {
+    var now = Date.now(), WEEK = 7 * 864e5;
+    var isOpen = function (i) { return CLOSED.indexOf(i.status) < 0; };
+    var open = all.filter(isOpen);
+    var newWeek = all.filter(function (i) { return now - Date.parse(i.created_at) < WEEK; });
+    var closedWeek = all.filter(function (i) { return !isOpen(i) && now - Date.parse(i.updated_at || i.created_at) < WEEK; });
+    // Open a week ago: left before then, and either still open or closed since (the close time is the last update).
+    var openThen = all.filter(function (i) { return now - Date.parse(i.created_at) >= WEEK && (isOpen(i) || now - Date.parse(i.updated_at || i.created_at) < WEEK); }).length;
+    var line = h('p', { class: 'pulse-line' }, [h('b', { text: newWeek.length + ' new' }), ' this week, ', h('b', { text: closedWeek.length + ' closed' }), '. Open: ',
+      h('b', { text: String(open.length) }), openThen !== open.length ? ' (' + openThen + ' a week ago)' : '', '.']);
+    // 1. Needs attention
+    var att = open.filter(kmAttention).sort(function (a, b) { return kmRank(a) - kmRank(b) || String(b.created_at).localeCompare(String(a.created_at)); });
+    // 2. Waiting on you: decisions only an admin/owner makes.
+    var waits = open.filter(function (i) {
+      return (i.priority === 'critical' && !i.priority_confirmed_at) || i.implement_state === 'awaiting_approval' || i.implement_state === 'questions' || i.implement_state === 'changed';
+    });
+    var waitWhy = function (i) {
+      return i.implement_state === 'awaiting_approval' ? 'Fix ready for your approval' : i.implement_state === 'questions' ? 'Answer the builder\u2019s questions'
+        : i.implement_state === 'changed' ? 'Page changed: your call' : 'Confirm it\u2019s critical';
+    };
+    // 3. New since your last visit (or the last 7 days the first time).
+    var since = lastVisit ? Date.parse(lastVisit) : now - WEEK;
+    var fresh = all.filter(function (i) { return Date.parse(i.created_at) > since; }).sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+    // 4. Where it comes from: the three places with the most open feedback, with what most of it is about.
+    var places = {};
+    open.forEach(function (i) { var k = placeOf(i); (places[k] = places[k] || []).push(i); });
+    var themes = (S.summary && S.summary.content && S.summary.content.themes) || [];
+    var topPlaces = Object.keys(places).sort(function (a, b) { return places[b].length - places[a].length; }).slice(0, 3).map(function (k) {
+      var ids = places[k].map(function (i) { return i.id; });
+      var best = null, bestN = 0;
+      themes.forEach(function (t) { var n = (t.item_ids || []).filter(function (x) { return ids.indexOf(x) >= 0; }).length; if (n > bestN) { best = t; bestN = n; } });
+      var types = {}; places[k].forEach(function (i) { types[i.type] = (types[i.type] || 0) + 1; });
+      var order = Object.keys(types).sort(function (a, b) { return types[b] - types[a]; });
+      var lab = function (t) { return String(TYPES[t] || t).toLowerCase(); };
+      // "Mostly bugs" only when one kind is more than half; otherwise the two most common ("Design and copy").
+      var about = types[order[0]] * 2 > places[k].length ? 'Mostly ' + lab(order[0])
+        : order.length > 1 ? (TYPES[order[0]] || order[0]) + ' and ' + lab(order[1]) : (TYPES[order[0]] || order[0]);
+      return { label: k, items: places[k], about: best ? best.title : about };
+    });
+    var row = function (i, meta) {
+      return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { openItem(i.id); } }, [
+        h('span', { class: 'pc-t' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', text: 'Critical' }) : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', text: 'Critical?' }) : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
+          clipWords(i.title || i.message, 90)]),
+        h('span', { class: 'pc-m', text: meta(i) })])]);
+    };
+    var card = function (cls, title, n, hint, list, meta, all2, empty) {
+      return h('section', { class: 'card pc ' + cls, 'aria-label': title }, [
+        h('div', { class: 'pc-h' }, [h('h2', { text: title }), h('span', { class: 'pc-n', text: String(n) })]),
+        hint ? h('p', { class: 'pc-hint', text: hint }) : null,
+        list.length ? h('ul', { class: 'pc-list' }, list.slice(0, 3).map(function (i) { return row(i, meta); })) : h('p', { class: 'pc-empty', text: empty }),
+        n > 3 ? h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + n, onclick: function () { idsModal(title, all2.map(function (i) { return i.id; })); } }) : null]);
+    };
+    var where = h('section', { class: 'card pc pc-where', 'aria-label': 'Where it comes from' }, [
+      h('div', { class: 'pc-h' }, [h('h2', { text: 'Where it comes from' }), h('span', { class: 'pc-n', text: String(Object.keys(places).length) })]),
+      h('p', { class: 'pc-hint', text: 'Places with the most open feedback' }),
+      topPlaces.length ? h('ul', { class: 'pc-list' }, topPlaces.map(function (pl) {
+        return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { idsModal(pl.label, pl.items.map(function (i) { return i.id; })); } }, [
+          h('span', { class: 'pc-t' }, [h('span', { class: 'pc-count', text: String(pl.items.length) }), pl.label]),
+          h('span', { class: 'pc-m', text: pl.about })])]);
+      })) : h('p', { class: 'pc-empty', text: 'No open feedback.' })]);
+    return h('div', { class: 'pulse' }, [line, h('div', { class: 'pc-grid' }, [
+      card('pc-att', 'Needs attention', att.length, 'Critical or high, or no change for 2 weeks', att, function (i) { return placeOf(i) + ' \u00b7 ' + (kmStale(i) ? 'no change for ' + kmAge(i) : age(i.created_at)); }, att, 'Nothing urgent. Good.'),
+      card('pc-wait', 'Waiting on you', waits.length, 'Decisions only an admin can make', waits, function (i) { return waitWhy(i) + ' \u00b7 ' + placeOf(i); }, waits, 'Nothing waiting on you.'),
+      card('pc-new', lastVisit ? 'New since your last visit' : 'New this week', fresh.length, lastVisit ? 'Since ' + checkedOn(lastVisit) : null, fresh, function (i) { return name(i.author_email) + ' \u00b7 ' + placeOf(i) + ' \u00b7 ' + age(i.created_at); }, fresh, 'Nothing new since you last looked.'),
+      where])]);
+  }
   function overview() {
     var st = S.stats;
     var open = Object.keys(st.byStatus).filter(function (k) { return CLOSED.indexOf(k) < 0; }).reduce(function (a, k) { return a + st.byStatus[k]; }, 0);
@@ -467,9 +546,12 @@
     mainEl.appendChild(head('Overview', 'Everything the team has said about the Yondr website and tools, in one place.', [
       h('a', { class: 'btn', href: API + 'export.csv', html: ICONS.download + ' Export CSV' }),
     ]));
-    mainEl.appendChild(h('div', { class: 'grid kpis' }, [
+    // Owner, 25 Dec 2026: "the main modals seem repetitive and not representative of the actual feedback". Four cards
+    // that show the feedback itself (what needs attention, what waits on you, what's new, where it comes from), under one
+    // line of trend. Each opens the items dialog with exactly those items.
+    if (S.all) mainEl.appendChild(pulse(S.all));
+    else mainEl.appendChild(h('div', { class: 'grid kpis' }, [
       kpi(st.total, 'Total feedback', true, 'total'), kpi(open, 'Open', false, 'open'), kpi(week, 'Last 7 days', false, 'week'), kpi(urgent, 'High / critical open', false, 'urgent'),
-      kpi(st.people.length, 'Contributors', false, 'people'), kpi(st.comments, 'Comments', false, 'comments'),
     ]));
     if (!st.total) {
       mainEl.appendChild(h('div', { class: 'card empty' }, [h('h3', { text: 'No feedback yet' }),
@@ -578,7 +660,7 @@
   function kmOpen(i) { return CLOSED.indexOf(i.status) < 0; }
   /** Critical counts only once an admin set or confirmed it (owner, 25 Dec 2026); a sender's critical is "check". */
   function kmCritical(i) { return i.priority === 'critical' && !!i.priority_confirmed_at; }
-  function kmRank(i) { return kmCritical(i) ? 0 : i.priority === 'critical' || i.priority === 'high' ? 1 : i.priority === 'normal' ? 2 : 3; }
+  function kmRank(i) { return kmCritical(i) ? 0 : i.priority === 'critical' ? 1 : i.priority === 'high' ? 2 : i.priority === 'normal' ? 3 : 4; }
   function kmStale(i) { return kmOpen(i) && Date.now() - new Date(i.updated_at || i.created_at).getTime() > KM_STALE; }
   function kmUrgent(i) { return kmOpen(i) && (i.priority === 'critical' || i.priority === 'high'); }
   function kmAttention(i) { return kmUrgent(i) || kmStale(i); }
