@@ -518,7 +518,8 @@
     };
     // Owner, 25 Dec 2026: "all four … can be a single popup with different tabs". One card, four tabs; the open tab lists
     // up to six items (places for Where it comes from) and See all opens the items dialog. The tab you last chose is kept.
-    var SHOW = 6;
+    // Two rows that scroll sideways when there are more (owner, 25 Dec 2026: "make it two rows and side scrolling for added issues").
+    var SHOW = 60;
     var tabs = [
       { k: 'att', label: 'Needs attention', n: att.length, hint: 'Critical or high, or no change for 2 weeks', empty: 'Nothing urgent. Good.',
         list: att, meta: function (i) { return placeOf(i) + ' \u00b7 ' + (kmStale(i) ? 'no change for ' + kmAge(i) : age(i.created_at)); } },
@@ -540,15 +541,28 @@
       panel.appendChild(h('p', { class: 'pc-hint', text: t.hint }));
       if (t.places) {
         var all3 = Object.keys(places).sort(function (a, b) { return places[b].length - places[a].length; }).slice(0, SHOW);
+        var list3;
         var top = topPlacesFor(all3);
-        panel.appendChild(top.length ? h('ul', { class: 'pc-list ov-list' }, top.map(function (pl) {
+        panel.appendChild(top.length ? scroller(list3 = h('ul', { class: 'pc-list ov-list' }, top.map(function (pl) {
           return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { idsModal(pl.label, pl.items.map(function (i) { return i.id; })); } }, [
             h('span', { class: 'pc-t' }, [h('span', { class: 'pc-count', text: String(pl.items.length) }), pl.label]), h('span', { class: 'pc-m', text: pl.about })])]);
-        })) : h('p', { class: 'pc-empty', text: t.empty }));
+        }))) : h('p', { class: 'pc-empty', text: t.empty }));
         return;
       }
-      panel.appendChild(t.list.length ? h('ul', { class: 'pc-list ov-list' }, t.list.slice(0, SHOW).map(function (i) { return row(i, t.meta); })) : h('p', { class: 'pc-empty', text: t.empty }));
-      if (t.n > SHOW) panel.appendChild(h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + t.n, onclick: function () { idsModal(t.label, t.list.map(function (i) { return i.id; })); } }));
+      panel.appendChild(t.list.length ? scroller(h('ul', { class: 'pc-list ov-list' }, t.list.slice(0, SHOW).map(function (i) { return row(i, t.meta); }))) : h('p', { class: 'pc-empty', text: t.empty }));
+      if (t.n > 4) panel.appendChild(h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + t.n, onclick: function () { idsModal(t.label, t.list.map(function (i) { return i.id; })); } }));
+    }
+    // The list scrolls sideways (two rows); arrows appear only when it overflows and disable at the ends.
+    function scroller(ul) {
+      ul.setAttribute('tabindex', '0'); ul.setAttribute('aria-label', 'Items: scroll sideways for more');
+      var step = function (d) { ul.scrollBy({ left: d * Math.max(260, ul.clientWidth * 0.85), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+      var prev = h('button', { type: 'button', class: 'btn ghost ov-arrow', 'aria-label': 'Scroll left', html: '\u2039', onclick: function () { step(-1); } });
+      var next = h('button', { type: 'button', class: 'btn ghost ov-arrow', 'aria-label': 'Scroll right', html: '\u203a', onclick: function () { step(1); } });
+      var ctl = h('div', { class: 'ov-ctl' }, [prev, next]);
+      var upd = function () { var over = ul.scrollWidth > ul.clientWidth + 4; ctl.hidden = !over; prev.disabled = ul.scrollLeft < 4; next.disabled = ul.scrollLeft + ul.clientWidth >= ul.scrollWidth - 4; };
+      ul.addEventListener('scroll', upd, { passive: true });
+      setTimeout(upd, 0); window.addEventListener('resize', upd);
+      return h('div', { class: 'ov-scroll' }, [ul, ctl]);
     }
     tabs.forEach(function (t, k) {
       bar.appendChild(h('button', { type: 'button', role: 'tab', id: 'ov-tab-' + t.k, class: 'ov-tab' + (t.k === 'att' && t.n ? ' is-alert' : ''), 'data-k': t.k, 'aria-controls': 'ov-panel',

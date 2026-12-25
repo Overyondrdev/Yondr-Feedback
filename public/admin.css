@@ -574,3 +574,15 @@ details.km-sec > summary::-webkit-details-marker { display: none; }
 .ov-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); }
 @media (max-width: 640px) { .ov-tab { flex: 0 0 auto; padding: 0 14px; } .ov-panel { padding: 14px; } }
 @media (max-width: 640px) { .ov-tabs { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; } .ov-tab { min-height: 48px; padding: 0 10px; font-size: 13.5px; white-space: normal; text-align: center; } }
+/* Two rows, sideways for more (owner, 25 Dec 2026) */
+.ov-scroll { position: relative; display: grid; gap: 8px; min-width: 0; }
+.ov-panel .ov-list { display: grid; grid-template-columns: none; grid-template-rows: repeat(2, auto); grid-auto-flow: column; grid-auto-columns: minmax(300px, calc((100% - 24px) / 3)); gap: 10px 12px; overflow-x: auto; scroll-snap-type: x proximity; padding: 2px 2px 8px; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.ov-panel .ov-list > li { scroll-snap-align: start; min-width: 0; display: flex; }
+.ov-panel .ov-list .pc-row { height: 100%; }
+.ov-panel .ov-list:focus-visible { outline: 2px solid var(--g); outline-offset: 2px; border-radius: 10px; }
+.ov-ctl { display: flex; justify-content: flex-end; gap: 6px; }
+.ov-ctl[hidden] { display: none; }
+.ov-arrow { width: 34px; height: 34px; padding: 0; font-size: 22px; line-height: 1; }
+.ov-arrow:disabled { opacity: .35; }
+@media (max-width: 640px) { .ov-panel .ov-list { grid-auto-columns: 82%; } }
+.ov-panel .pc-all { justify-self: start; }
