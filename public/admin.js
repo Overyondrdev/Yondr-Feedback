@@ -470,71 +470,75 @@
   })();
   function placeOf(i) { return projectName(projectOf(i)) + ' \u00b7 ' + (i.asset ? (i.asset_label || i.asset) : (i.path || '/')); }
   function age(iso) { return ago(iso).replace(/ ago$/, ''); }
+  // Owner, 25 Dec 2026 (second pass): "these areas need to be side scrolling and waiting on you and needs attention are the
+  // same thing. Where it comes from should be Projects". Three rows, each a sideways-scrolling strip of cards with every
+  // item in it: Needs attention (urgent, stale, or a decision only an admin makes, each saying what it needs), New since
+  // your last visit, and Projects.
+  function needOf(i) {
+    if (i.implement_state === 'awaiting_approval') return { t: 'Waiting on you \u00b7 approve the fix', c: 'is-do' };
+    if (i.implement_state === 'questions') return { t: 'Waiting on you \u00b7 answer the questions', c: 'is-do' };
+    if (i.implement_state === 'changed') return { t: 'Waiting on you \u00b7 page changed', c: 'is-do' };
+    if (i.priority === 'critical' && !i.priority_confirmed_at) return { t: 'Waiting on you \u00b7 confirm critical', c: 'is-do' };
+    if (kmCritical(i)) return { t: 'Critical', c: 'is-crit' };
+    if (i.priority === 'high') return { t: 'High priority', c: 'is-high' };
+    if (kmStale(i)) return { t: 'No change for ' + kmAge(i), c: 'is-stale' };
+    return null;
+  }
+  function strip(title, n, hint, cards, empty, allIds) {
+    var track = h('div', { class: 'ps-track', tabindex: '0', role: 'region', 'aria-label': title });
+    cards.forEach(function (c) { track.appendChild(c); });
+    var move = function (dir) { track.scrollBy({ left: dir * Math.max(240, track.clientWidth * 0.85), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); };
+    var prev = h('button', { type: 'button', class: 'btn ghost ps-arrow', 'aria-label': 'Scroll ' + title + ' left', html: '\u2039', onclick: function () { move(-1); } });
+    var next = h('button', { type: 'button', class: 'btn ghost ps-arrow', 'aria-label': 'Scroll ' + title + ' right', html: '\u203a', onclick: function () { move(1); } });
+    var sync2 = function () { prev.disabled = track.scrollLeft < 4; next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 4; };
+    track.addEventListener('scroll', sync2, { passive: true });
+    setTimeout(sync2, 0);
+    return h('section', { class: 'ps', 'aria-label': title }, [
+      h('div', { class: 'ps-h' }, [h('h2', {}, [title, h('span', { class: 'ps-n', text: String(n) })]), hint ? h('span', { class: 'ps-hint', text: hint }) : null,
+        h('span', { class: 'ps-ctl' }, [allIds && allIds.length ? h('button', { type: 'button', class: 'btn ghost sm', text: 'List all', onclick: function () { idsModal(title, allIds); } }) : null, cards.length ? prev : null, cards.length ? next : null])]),
+      cards.length ? track : h('p', { class: 'pc-empty', text: empty })]);
+  }
   function pulse(all) {
     var now = Date.now(), WEEK = 7 * 864e5;
     var isOpen = function (i) { return CLOSED.indexOf(i.status) < 0; };
     var open = all.filter(isOpen);
     var newWeek = all.filter(function (i) { return now - Date.parse(i.created_at) < WEEK; });
     var closedWeek = all.filter(function (i) { return !isOpen(i) && now - Date.parse(i.updated_at || i.created_at) < WEEK; });
-    // Open a week ago: left before then, and either still open or closed since (the close time is the last update).
     var openThen = all.filter(function (i) { return now - Date.parse(i.created_at) >= WEEK && (isOpen(i) || now - Date.parse(i.updated_at || i.created_at) < WEEK); }).length;
     var line = h('p', { class: 'pulse-line' }, [h('b', { text: newWeek.length + ' new' }), ' this week, ', h('b', { text: closedWeek.length + ' closed' }), '. Open: ',
       h('b', { text: String(open.length) }), openThen !== open.length ? ' (' + openThen + ' a week ago)' : '', '.']);
-    // 1. Needs attention
-    var att = open.filter(kmAttention).sort(function (a, b) { return kmRank(a) - kmRank(b) || String(b.created_at).localeCompare(String(a.created_at)); });
-    // 2. Waiting on you: decisions only an admin/owner makes.
-    var waits = open.filter(function (i) {
-      return (i.priority === 'critical' && !i.priority_confirmed_at) || i.implement_state === 'awaiting_approval' || i.implement_state === 'questions' || i.implement_state === 'changed';
-    });
-    var waitWhy = function (i) {
-      return i.implement_state === 'awaiting_approval' ? 'Fix ready for your approval' : i.implement_state === 'questions' ? 'Answer the builder\u2019s questions'
-        : i.implement_state === 'changed' ? 'Page changed: your call' : 'Confirm it\u2019s critical';
+    var itemCard = function (i, top, meta) {
+      return h('button', { type: 'button', class: 'ps-card', onclick: function () { openItem(i.id); } }, [
+        top ? h('span', { class: 'ps-tag ' + top.c, text: top.t }) : null,
+        h('span', { class: 'ps-t', text: clipWords(i.title || i.message, 120) }),
+        h('span', { class: 'ps-m', text: meta(i) })]);
     };
-    // 3. New since your last visit (or the last 7 days the first time).
+    // 1. Needs attention: decisions first, then critical, high, stale.
+    var rank = function (i) { var n = needOf(i); return !n ? 9 : n.c === 'is-do' ? 0 : n.c === 'is-crit' ? 1 : n.c === 'is-high' ? 2 : 3; };
+    var att = open.filter(needOf).sort(function (a, b) { return rank(a) - rank(b) || String(b.created_at).localeCompare(String(a.created_at)); });
+    // 2. New since your last visit (or this week the first time).
     var since = lastVisit ? Date.parse(lastVisit) : now - WEEK;
     var fresh = all.filter(function (i) { return Date.parse(i.created_at) > since; }).sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
-    // 4. Where it comes from: the three places with the most open feedback, with what most of it is about.
-    var places = {};
-    open.forEach(function (i) { var k = placeOf(i); (places[k] = places[k] || []).push(i); });
-    var themes = (S.summary && S.summary.content && S.summary.content.themes) || [];
-    var topPlaces = Object.keys(places).sort(function (a, b) { return places[b].length - places[a].length; }).slice(0, 3).map(function (k) {
-      var ids = places[k].map(function (i) { return i.id; });
-      var best = null, bestN = 0;
-      themes.forEach(function (t) { var n = (t.item_ids || []).filter(function (x) { return ids.indexOf(x) >= 0; }).length; if (n > bestN) { best = t; bestN = n; } });
-      var types = {}; places[k].forEach(function (i) { types[i.type] = (types[i.type] || 0) + 1; });
+    // 3. Projects: open feedback per project, biggest first, with where most of it is and what it's about.
+    var byProj = {};
+    open.forEach(function (i) { var k = projectOf(i); (byProj[k] = byProj[k] || []).push(i); });
+    var projCards = Object.keys(byProj).sort(function (a, b) { return byProj[b].length - byProj[a].length; }).map(function (k) {
+      var items = byProj[k], places = {}, types = {};
+      items.forEach(function (i) { var pl = i.asset ? (i.asset_label || i.asset) : (i.path || '/'); places[pl] = (places[pl] || 0) + 1; types[i.type] = (types[i.type] || 0) + 1; });
+      var topPlaces = Object.keys(places).sort(function (a, b) { return places[b] - places[a]; }).slice(0, 2);
       var order = Object.keys(types).sort(function (a, b) { return types[b] - types[a]; });
       var lab = function (t) { return String(TYPES[t] || t).toLowerCase(); };
-      // "Mostly bugs" only when one kind is more than half; otherwise the two most common ("Design and copy").
-      var about = types[order[0]] * 2 > places[k].length ? 'Mostly ' + lab(order[0])
-        : order.length > 1 ? (TYPES[order[0]] || order[0]) + ' and ' + lab(order[1]) : (TYPES[order[0]] || order[0]);
-      return { label: k, items: places[k], about: best ? best.title : about };
+      var about = types[order[0]] * 2 > items.length ? 'Mostly ' + lab(order[0]) : order.length > 1 ? (TYPES[order[0]] || order[0]) + ' and ' + lab(order[1]) : (TYPES[order[0]] || order[0]);
+      var urgent = items.filter(needOf).length;
+      return h('button', { type: 'button', class: 'ps-card ps-proj', onclick: function () { idsModal(projectName(k), items.map(function (i) { return i.id; })); } }, [
+        h('span', { class: 'ps-ph' }, [h('b', { text: projectName(k) }), h('span', { class: 'ps-pn', text: String(items.length) })]),
+        h('span', { class: 'ps-m', text: about + (urgent ? ' \u00b7 ' + urgent + (urgent === 1 ? ' needs' : ' need') + ' attention' : '') }),
+        h('ul', { class: 'ps-places' }, topPlaces.map(function (pl) { return h('li', {}, [h('span', { text: pl }), h('b', { text: String(places[pl]) })]); }))]);
     });
-    var row = function (i, meta) {
-      return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { openItem(i.id); } }, [
-        h('span', { class: 'pc-t' }, [kmCritical(i) ? h('span', { class: 'km-prio km-prio-critical', text: 'Critical' }) : i.priority === 'critical' ? h('span', { class: 'km-prio km-prio-check', text: 'Critical?' }) : i.priority === 'high' ? h('span', { class: 'km-prio km-prio-high', text: 'High' }) : null,
-          clipWords(i.title || i.message, 90)]),
-        h('span', { class: 'pc-m', text: meta(i) })])]);
-    };
-    var card = function (cls, title, n, hint, list, meta, all2, empty) {
-      return h('section', { class: 'card pc ' + cls, 'aria-label': title }, [
-        h('div', { class: 'pc-h' }, [h('h2', { text: title }), h('span', { class: 'pc-n', text: String(n) })]),
-        hint ? h('p', { class: 'pc-hint', text: hint }) : null,
-        list.length ? h('ul', { class: 'pc-list' }, list.slice(0, 3).map(function (i) { return row(i, meta); })) : h('p', { class: 'pc-empty', text: empty }),
-        n > 3 ? h('button', { type: 'button', class: 'btn ghost sm pc-all', text: 'See all ' + n, onclick: function () { idsModal(title, all2.map(function (i) { return i.id; })); } }) : null]);
-    };
-    var where = h('section', { class: 'card pc pc-where', 'aria-label': 'Where it comes from' }, [
-      h('div', { class: 'pc-h' }, [h('h2', { text: 'Where it comes from' }), h('span', { class: 'pc-n', text: String(Object.keys(places).length) })]),
-      h('p', { class: 'pc-hint', text: 'Places with the most open feedback' }),
-      topPlaces.length ? h('ul', { class: 'pc-list' }, topPlaces.map(function (pl) {
-        return h('li', {}, [h('button', { type: 'button', class: 'pc-row', onclick: function () { idsModal(pl.label, pl.items.map(function (i) { return i.id; })); } }, [
-          h('span', { class: 'pc-t' }, [h('span', { class: 'pc-count', text: String(pl.items.length) }), pl.label]),
-          h('span', { class: 'pc-m', text: pl.about })])]);
-      })) : h('p', { class: 'pc-empty', text: 'No open feedback.' })]);
-    return h('div', { class: 'pulse' }, [line, h('div', { class: 'pc-grid' }, [
-      card('pc-att', 'Needs attention', att.length, 'Critical or high, or no change for 2 weeks', att, function (i) { return placeOf(i) + ' \u00b7 ' + (kmStale(i) ? 'no change for ' + kmAge(i) : age(i.created_at)); }, att, 'Nothing urgent. Good.'),
-      card('pc-wait', 'Waiting on you', waits.length, 'Decisions only an admin can make', waits, function (i) { return waitWhy(i) + ' \u00b7 ' + placeOf(i); }, waits, 'Nothing waiting on you.'),
-      card('pc-new', lastVisit ? 'New since your last visit' : 'New this week', fresh.length, lastVisit ? 'Since ' + checkedOn(lastVisit) : null, fresh, function (i) { return name(i.author_email) + ' \u00b7 ' + placeOf(i) + ' \u00b7 ' + age(i.created_at); }, fresh, 'Nothing new since you last looked.'),
-      where])]);
+    return h('div', { class: 'pulse' }, [line,
+      strip('Needs attention', att.length, (function () { var w = att.filter(function (i) { return needOf(i).c === 'is-do'; }).length; return (w ? w + ' waiting on you \u00b7 ' : '') + 'urgent, stalled, or waiting for a decision'; })(), att.map(function (i) { return itemCard(i, needOf(i), function (x) { return placeOf(x) + ' \u00b7 ' + age(x.created_at); }); }), 'Nothing needs attention. Good.', att.map(function (i) { return i.id; })),
+      strip(lastVisit ? 'New since your last visit' : 'New this week', fresh.length, lastVisit ? 'Since ' + checkedOn(lastVisit) : null, fresh.map(function (i) { return itemCard(i, null, function (x) { return name(x.author_email) + ' \u00b7 ' + placeOf(x) + ' \u00b7 ' + age(x.created_at); }); }), 'Nothing new since you last looked.', fresh.map(function (i) { return i.id; })),
+      strip('Projects', Object.keys(byProj).length, 'Open feedback per project', projCards, 'No open feedback.', null)]);
   }
   function overview() {
     var st = S.stats;
