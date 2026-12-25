@@ -586,3 +586,33 @@ details.km-sec > summary::-webkit-details-marker { display: none; }
 .ov-arrow:disabled { opacity: .35; }
 @media (max-width: 640px) { .ov-panel .ov-list { grid-auto-columns: 82%; } }
 .ov-panel .pc-all { justify-self: start; }
+
+/* Below What matters most: two compact panels and the activity folded (owner, 25 Dec 2026) */
+.kp-wrap { display: grid; gap: 14px; margin-bottom: 16px; }
+.kp-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); align-items: start; }
+.kp { display: grid; gap: 10px; min-width: 0; }
+.kp h2 { margin: 0; font-size: 18px; }
+.kp-verdict { margin: -4px 0 0; font-size: 14px; color: var(--muted); }
+.kp-chart { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; height: 96px; align-items: end; padding: 0 2px; border-bottom: 1px solid var(--line); }
+.kp-wk { height: 100%; display: flex; align-items: flex-end; justify-content: center; }
+.kp-bars { height: 100%; width: 100%; max-width: 34px; display: flex; align-items: flex-end; gap: 3px; }
+.kp-bars span { flex: 1; border-radius: 4px 4px 0 0; min-height: 2px; }
+.kp-new { background: #c9d6a9; }
+.kp-done { background: var(--g); }
+.kp-key { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted); }
+.kp-key span { display: inline-flex; align-items: center; gap: 6px; }
+.kp-key i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.kp-span { margin-left: auto; }
+.kp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.kp-stat { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font: inherit; color: inherit; text-align: left; min-width: 0; }
+button.kp-stat { cursor: pointer; } button.kp-stat:hover { border-color: var(--g); } button.kp-stat:focus-visible { outline: 2px solid var(--g); outline-offset: 2px; }
+.kp-stat b { font-size: 20px; color: var(--g); font-variant-numeric: tabular-nums; }
+.kp-stat span { font-size: 12.5px; color: var(--muted); }
+.kp-agree { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.kp-row { grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
+.kp-score { min-width: 40px; padding: 4px 8px; border-radius: 8px; background: var(--l, #daff6b); color: var(--g); font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; }
+.kp-txt { display: grid; gap: 2px; min-width: 0; }
+.kp-act { padding: 12px 18px; }
+.kp-act > summary { cursor: pointer; font-size: 15px; }
+.kp-act[open] > summary { margin-bottom: 10px; }
+@media (max-width: 640px) { .kp-stats { grid-template-columns: 1fr; } .kp-chart { gap: 4px; } }
