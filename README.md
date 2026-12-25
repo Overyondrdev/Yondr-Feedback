@@ -494,6 +494,13 @@ Later) to **Already fixed** (`already_fixed`): never deleted, under its own filt
 The author gets *"This was already fixed. Thanks!"* as a reply (in the app; *Emails to people*). Changed and Can't tell stay in review,
 flagged on the item and in the Inbox row.
 
+**Comments on Asset Library assets** (25 Dec 2026) are checked differently: a deck or flyer isn't code, so the repository
+check could only say Can't tell. **Check again** asks the Asset Library, as the person, for the asset's current version
+(service binding `ASSET_LIBRARY`): a newer version than the one the comment was made on (or, for a general comment, one
+uploaded after it) is **Changed** ("A newer version of this asset is up: version 5 … check whether the comment still
+applies"); the same version is **Still valid**. A new version is never Fixed: only a person can say the comment was dealt
+with. Projects Ops has no repository for (e.g. Tasks, the Deck Builder) still answer Can't tell.
+
 ### Roles from Yondr Ops
 
 Owners can also manage these roles in **Ops → People & roles** (owner's decision, 4 Dec 2026: one place for every
@@ -517,10 +524,17 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
   (folded). Each row leads with what was said (a CRITICAL / HIGH label and a coloured edge for urgent items), with status,
   comments, agree score and owner on the right and one quiet line of number, type, project, page, person and time.
   Quick views on top (All, Needs attention, Open, Closed, with counts); the finer filters are under **More filters**.
-  **Critical means confirmed**: anyone can mark their feedback critical, but it shows as CRITICAL (red) only once an admin
-  sets or confirms it (`priority_confirmed_by` / `priority_confirmed_at`; choosing Critical in the panel confirms it, any
-  other priority change or the author editing it clears it). Until then it reads "Marked critical · check" (amber) and the
-  item's panel asks: Yes, it's critical / Make it high / Make it normal. The Ops `feedback_critical` alert is unchanged.
+  **Priority (25 Dec 2026)**: people sending feedback no longer choose how important it is (the widget's "How important
+  is it?" is gone; a `priority` sent by an older widget is ignored and authors can't edit it). Every new item starts as
+  normal and Workers AI rates it in the background (`src/severity.js`: low / normal / high / critical with a one-line
+  reason, following `SEVERITY_GUIDE`, which is the working definition until the owner changes it). The panel says who set
+  it ("Priority rated by AI: …" / "set by an admin" / "not rated yet"); changing it overrules the AI for good
+  (`priority_source = 'admin'`). Owners can have older open items rated with **Rate priorities with AI (n)** on Themes &
+  summary (`POST /api/severity/rate-open`, 12 per click). **Critical means confirmed**: it shows as CRITICAL (red) only
+  once an admin confirms it (`priority_confirmed_by` / `_at`; choosing Critical confirms it, any other change clears it);
+  until then it reads "Critical? AI · check" (or "Marked critical · check" for older items) and the panel asks: Yes, it's
+  critical / Make it high / Make it normal. Yondr Ops' `feedback_critical` alert fires when the AI or an admin makes an
+  item critical.
   Each list has a **search box** (words, #number, person, page or asset) and **filters** that only offer what is in the
   list, with counts (status incl. Open / Closed, project, type, priority) plus **Sort** (newest, most urgent, most agreed,
   most discussed, oldest) and **Clear**. Theme "See all" lists use the same search and filters.
@@ -774,6 +788,7 @@ covering anything to read or press (handbook 13: previews and text never overlap
 | `email_asks` (2026-12) | Every ask (`question` / `assigned` / `review`, `ref`, `recipient`, `asker`, `asked_at`), unique per ask and person; `reminders` (≤ 2), `reminded_at`, `overdue_at`, `done_at`. Never deleted |
 | `feedback` (2026-12) | Owner decisions: `decided_by`, `decided_at`, `decision_reason` (Deny), `reject_category`, `duplicate_of` (Reject), `remind_on` (Later, `YYYY-MM-DD`), `implement_state` + `implement_json` (Implement: questions, interpretation, answers, round, estimate, progress, links), `validity_state` + `validity_json` (Still valid?). New status values `later`, `implementing`, `rejected`, `already_fixed` (`wont_do` is Denied). `migrations/0007_owner_decisions.sql` |
 | `feedback` (2026-12) | Pinned comments: `anchor_json` (`{ surface, page, x, y, w?, h?, version?, ar?, label? }`, x/y/w/h from 0 to 1 of the displayed image, `ar` its width / height) and `anchor_text` ("Page 1, top-left (18%, 22%)"); both NULL for general comments and every older row. `migrations/0008_anchors.sql` |
+| `feedback` (2026-12) | Priority by AI: `priority_source` (`ai` / `admin`; NULL = the sender's choice from before 25 Dec 2026), `priority_reason` (the AI's line). `migrations/0013_priority_source.sql` |
 | `feedback` (2026-12) | Critical confirmed: `priority_confirmed_by`, `priority_confirmed_at` (set when an admin chooses Critical; cleared by any other priority change or the author's edit). `migrations/0012_priority_confirmed.sql` |
 | `mentions` (2026-12) | Asset review: people @mentioned on a thread (`feedback_id`, `email`, `by_email`, `comment_id`); they may then see and reply to it |
 | `review_rounds`, `round_reviewers` (2026-12) | Review rounds: one per asset version (`number`, `version`, `state`, `due_at`, `require_reviewers`, `summary`, `closed_at`, `outcome`) and their named reviewers (`email`, `decision`, `decided_at`, `reminded_at`). `notify_prefs.digest`, `digest_sent_at`: the daily digest. `migrations/0010_review_rounds.sql` |

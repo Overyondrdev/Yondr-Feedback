@@ -40,26 +40,22 @@ const item = (message) => call('feedback', { method: 'POST', as: STAFF, body: { 
 const get = async (id) => (await call('feedback/' + id)).data.item;
 const patch = (id, body, as = OWNER) => call('feedback/' + id, { method: 'PATCH', as, body });
 
-test('critical from the sender is not confirmed; an admin confirms; another priority or the author clears it', async () => {
+test('a sender can\'t set the priority; an admin choosing Critical confirms it; any other change clears it', async () => {
   const id = (await call('feedback', { method: 'POST', as: STAFF, body: { project: 'v2', path: '/contact', type: 'bug', priority: 'critical', message: 'Form broken' } })).data.id;
   let it = await get(id);
-  assert.equal(it.priority, 'critical');
-  assert.equal(it.priority_confirmed_at, null);
+  assert.equal(it.priority, 'normal', 'the sender\'s choice is ignored');
+  assert.equal(it.priority_source, null);
+  assert.equal((await patch(id, { priority: 'critical' }, STAFF)).status, 400, 'the author can\'t change it either');
   assert.equal((await patch(id, { priority: 'critical' })).status, 200);
   it = await get(id);
   assert.equal(it.priority_confirmed_by, OWNER);
   assert.ok(it.priority_confirmed_at);
+  assert.equal(it.priority_source, 'admin');
   await patch(id, { priority: 'high' });
   it = await get(id);
   assert.equal(it.priority, 'high');
   assert.equal(it.priority_confirmed_at, null);
   await patch(id, { priority: 'critical' });
-  assert.ok((await get(id)).priority_confirmed_at, 'an admin choosing Critical confirms it at once');
-  // the author re-marking their own new item critical is not a confirmation
-  await patch(id, { priority: 'critical' }, STAFF);
-  assert.equal((await get(id)).priority_confirmed_at, null);
-  // other edits keep the confirmation
-  await patch(id, { priority: 'critical' });
   await patch(id, { status: 'reviewing' });
-  assert.ok((await get(id)).priority_confirmed_at);
+  assert.ok((await get(id)).priority_confirmed_at, 'other edits keep the confirmation');
 });

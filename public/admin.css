@@ -156,7 +156,8 @@ textarea.input { width: 100%; resize: vertical; min-height: 84px; }
 /* Drawer */
 .scrim { position: fixed; inset: 0; background: rgba(18,33,10,.35); z-index: 40; animation: fade .2s; }
 @keyframes fade { from { opacity: 0; } }
-.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--paper); z-index: 41; display: flex; flex-direction: column; box-shadow: -30px 0 80px -20px rgba(0,0,0,.35); animation: slide .28s var(--ease); }
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(720px, 100vw); background: var(--paper); z-index: 41; display: flex; flex-direction: column; box-shadow: -30px 0 80px -20px rgba(0,0,0,.35); }
+.drawer.enter { animation: slide .28s var(--ease); }
 @keyframes slide { from { transform: translateX(40px); opacity: 0; } }
 .drawer .dh { padding: 18px 22px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; background: var(--card); }
 .drawer .dh h2 { font: var(--weight-h2) 26px/1.1 var(--font-h2); color: var(--g); margin: 0; }
@@ -526,3 +527,6 @@ details.km-sec > summary::-webkit-details-marker { display: none; }
 .crit-check { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: #fff6dc; border: 1.5px solid #e0a100; }
 .crit-check p { margin: 0 0 10px; font-size: 14px; line-height: 1.45; }
 .crit-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.prio-why { margin: -4px 0 14px; font-size: 13px; color: var(--muted); }
+.prio-why b { color: var(--g); font-weight: 600; }

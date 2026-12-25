@@ -121,11 +121,12 @@ test('which calls a change needs', () => {
   assert.deepEqual(opsCallsFor(a, null), { triage: false, critical: false, status: true });
 });
 
-test('new feedback is sent to ops in the background with the token; critical also raises an alert', async () => {
+test('new feedback is sent to ops in the background with the token; a sender\'s "critical" is ignored (no alert)', async () => {
   const r = await call('feedback', { method: 'POST', body: { project: 'v1', type: 'bug', priority: 'critical', message: 'The contact form does not submit',
     url: 'https://v1.overyondrdev.com/contact', path: '/contact', pageTitle: 'Contact', screenshots: [{ dataUrl: PNG, width: 1, height: 1 }] } });
   assert.equal(r.status, 201);
-  assert.equal(sent.length, 2);
+  // Senders no longer choose the priority (25 Dec 2026): it starts as normal, so only the triage call goes out.
+  assert.equal(sent.length, 1);
   const triage = sent.find((s) => s.url === 'https://ops.overyondrdev.com/api/autofix/feedback');
   const alert = sent.find((s) => s.url === 'https://ops.overyondrdev.com/api/events');
   assert.equal(triage.headers['x-ops-token'], TOKEN);
@@ -133,7 +134,8 @@ test('new feedback is sent to ops in the background with the token; critical als
   assert.equal(triage.body.type, 'bug');
   assert.equal(triage.body.reason, 'created');
   assert.match(triage.body.screenshots[0], /^\/api\/attachments\/[0-9a-f-]{36}$/);
-  assert.equal(alert.body.type, 'feedback_critical');
+  assert.equal(alert, undefined);
+  assert.equal(triage.body.priority, 'normal');
   assert.doesNotMatch(JSON.stringify(sent), /@overyondr\.com/, 'no personal data is sent');
 });
 
