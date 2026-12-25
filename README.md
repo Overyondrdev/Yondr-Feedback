@@ -499,7 +499,8 @@ check could only say Can't tell. **Check again** asks the Asset Library, as the 
 (service binding `ASSET_LIBRARY`): a newer version than the one the comment was made on (or, for a general comment, one
 uploaded after it) is **Changed** ("A newer version of this asset is up: version 5 … check whether the comment still
 applies"); the same version is **Still valid**. A new version is never Fixed: only a person can say the comment was dealt
-with. Projects Ops has no repository for (e.g. Tasks, the Deck Builder) still answer Can't tell.
+with. Tasks, the Deck Builder, the Brand Schedule and V3 are checked against their repositories too (Ops' `VALIDITY_REPOS`,
+25 Dec 2026): e.g. #183 and tasks-portal#23.
 
 ### Roles from Yondr Ops
 
