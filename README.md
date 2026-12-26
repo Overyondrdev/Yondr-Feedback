@@ -543,6 +543,9 @@ nobody changes their own role from Ops, and the last owner stays (409). Each cha
   Opening an item from the Overview and closing it brings you back where you were: the same tab and place on the page,
   the item ringed and tagged **Last opened**, scrolled into view and focused. The counters are the fallback
   while the full list loads.
+  **Refreshing** (26 Dec 2026): the dashboard refreshes every 30 seconds while its tab is visible (a hidden tab waits and
+  catches up when shown). The full list (up to 1,000 items) loads once and every 10 minutes; in between it asks only
+  for what changed (`GET /api/feedback?scope=all&since=<ISO time>`, items updated after that moment) and merges it in.
 - **Stat blocks** on the Overview open what they count in a dialog (all, open, last 7 days, high / critical open, each
   contributor's feedback, the most discussed); choosing an item opens it.
   Lists are grouped: **Needs attention** (open and critical/high, or no change for 2 weeks), **Open**, and **Closed**
