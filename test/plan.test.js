@@ -65,3 +65,14 @@ test('summary → plan proposed; ask for changes (rewritten, request kept); agre
   assert.equal((await call('summary/plan', { method: 'POST', as: STAFF, body: { action: 'agree' } })).status, 403);
   assert.equal((await call('summary/plan', { method: 'POST', body: { action: 'revise', note: '' } })).status, 400);
 });
+
+test('list: since returns only what changed after that moment (the dashboard refresh); a bad value is ignored', async () => {
+  const a = (await item('First')).data.id;
+  const mid = new Date(Date.now() + 5).toISOString();
+  await new Promise((r) => setTimeout(r, 15));
+  const b = (await item('Second')).data.id;
+  const since = await call('feedback?scope=all&since=' + encodeURIComponent(mid));
+  assert.deepEqual(since.data.items.map((i) => i.id), [b]);
+  const all = await call('feedback?scope=all&since=not-a-date');
+  assert.deepEqual(all.data.items.map((i) => i.id).sort(), [a, b].sort());
+});

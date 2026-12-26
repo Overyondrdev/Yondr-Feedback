@@ -293,8 +293,7 @@
   var itemsSeq = 0;
   function loadItems() { var n = ++itemsSeq; return api(query()).then(function (d) { if (n === itemsSeq) S.items = d.items; }); }
   function loadAll() {
-    S.all = null;
-    return Promise.all([loadItems(), loadAllItems().catch(function () { S.all = null; }), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
+    return Promise.all([loadItems(), loadAllItems().catch(function () { S.all = S.all || null; }), api('stats').then(function (d) { S.stats = d; }), api('summary').then(function (d) { S.summary = d.summary; }),
       api('admins').then(function (d) { S.admins = d.admins; }), loadErrors(),
       api('settings').then(function (d) { S.settings = d; }).catch(function () { S.settings = null; })]).then(function () { S.lastSync = new Date(); });
   }
@@ -342,7 +341,8 @@
         if (S.view === 'later') { S.view = 'inbox'; S.filters.status = 'later'; return loadItems().then(render); }
         render();
         startTourOnce();
-        setInterval(sync, 30000);
+        // Every 30 seconds while the tab is visible; a hidden tab doesn't refresh and catches up when it's shown again.
+        setInterval(function () { if (!document.hidden) sync(); }, 30000);
         // While an item is being built, its progress refreshes every 8 seconds (Queued → Building → Ready → Live).
         setInterval(function () { if (S.openId && S.detail && !S.busy && ['queued', 'building', 'awaiting_approval', 'publishing'].indexOf(S.detail.item.implement_state) >= 0) sync(); }, 8000);
         document.addEventListener('visibilitychange', function () { if (!document.hidden) sync(); });
@@ -696,7 +696,36 @@
     return h('button', { class: 'card kpi' + (accent ? ' accent' : ''), type: 'button', 'aria-haspopup': 'dialog', 'aria-label': k + ': ' + (v || 0) + '. Show them', onclick: function () { kpiModal(kind, k); } },
       [h('span', { class: 'v', text: String(v || 0) }), h('span', { class: 'k', text: k })]);
   }
-  function loadAllItems() { return api('feedback?scope=all&sort=new&limit=500').then(function (d) { S.all = d.items; return S.all; }); }
+  // The full list for the Overview and the dialogs (26 Dec 2026: no longer every item every 30 seconds). The first load and
+  // one every 10 minutes are full (that also drops deleted items); in between only what changed since the last load is
+  // asked for and merged in.
+  var ALL = { at: null, full: 0, p: null };
+  // One request at a time: parts of the page that ask while a load is on its way share it.
+  function loadAllItems(force) {
+    if (ALL.p && !force) return ALL.p;
+    ALL.p = loadAllNow(force);
+    var clear = function () { ALL.p = null; };
+    ALL.p.then(clear, clear);
+    return ALL.p;
+  }
+  function loadAllNow(force) {
+    var now = Date.now();
+    if (!force && S.all && ALL.at && now - ALL.full < 10 * 60e3) {
+      var since = new Date(Date.parse(ALL.at) - 5000).toISOString(); // a little overlap for clock differences
+      return api('feedback?scope=all&sort=updated&limit=1000&since=' + encodeURIComponent(since)).then(function (d) {
+        if (d.items.length) {
+          var byId = {}; d.items.forEach(function (i) { byId[i.id] = i; });
+          var known = {}; var merged = S.all.map(function (i) { known[i.id] = 1; return byId[i.id] || i; });
+          d.items.forEach(function (i) { if (!known[i.id]) merged.unshift(i); });
+          merged.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+          S.all = merged;
+        }
+        ALL.at = new Date(now).toISOString();
+        return S.all;
+      });
+    }
+    return api('feedback?scope=all&sort=new&limit=1000').then(function (d) { S.all = d.items; ALL.at = new Date(now).toISOString(); ALL.full = now; return S.all; });
+  }
   var KPI_PICK = {
     total: { intro: 'All feedback.', pick: function (l) { return l; } },
     open: { intro: 'Feedback not yet closed.', pick: function (l) { return l.filter(function (i) { return CLOSED.indexOf(i.status) < 0; }); } },
@@ -1587,7 +1616,7 @@
     body.appendChild(tl);
     body.appendChild(h('div', { style: 'margin-top:28px' }, [h('button', { class: 'btn danger', type: 'button', text: 'Delete feedback', onclick: function () {
       if (!confirm('Delete #' + i.id + ' and its screenshots and comments? This can’t be undone.')) return;
-      api('feedback/' + i.id, { method: 'DELETE' }).then(function () { toast('Deleted #' + i.id); closeItem(); sync(); });
+      api('feedback/' + i.id, { method: 'DELETE' }).then(function () { toast('Deleted #' + i.id); if (S.all) S.all = S.all.filter(function (x) { return x.id !== i.id; }); closeItem(); sync(); });
     } })]));
     if (soft) body.scrollTop = scrollTop;
     refocus();

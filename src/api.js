@@ -239,6 +239,9 @@ async function listFeedback(url, env, user, isAdmin) {
   if (q.get('author')) { where.push('f.author_email = ?'); args.push(q.get('author').toLowerCase()); }
   if (q.get('assignee')) { where.push('f.assignee = ?'); args.push(q.get('assignee').toLowerCase()); }
   if (q.get('path')) { where.push('f.path = ?'); args.push(q.get('path')); }
+  // Only what changed after a moment (the dashboard's refresh, 26 Dec 2026): an ISO time; anything else is ignored.
+  const since = q.get('since');
+  if (since && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(since)) { where.push('f.updated_at > ?'); args.push(since); }
   if (q.get('q')) {
     where.push('(f.message LIKE ? OR f.title LIKE ? OR f.path LIKE ? OR f.author_email LIKE ? OR f.asset LIKE ? OR f.asset_label LIKE ?)');
     const like = `%${q.get('q')}%`;
@@ -247,7 +250,8 @@ async function listFeedback(url, env, user, isAdmin) {
   const sort = { new: 'f.created_at DESC', old: 'f.created_at ASC', votes: 'f.score DESC, f.created_at DESC',
     discussed: 'f.comment_count DESC, f.created_at DESC', updated: 'f.updated_at DESC',
     priority: "CASE f.priority WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, f.created_at DESC" }[q.get('sort')] || 'f.created_at DESC';
-  const limit = Math.min(500, Math.max(1, parseInt(q.get('limit') || '200', 10)));
+  // Up to 1,000 for the dashboard's full list (it was 500, which would start cutting items off as feedback grows).
+  const limit = Math.min(1000, Math.max(1, parseInt(q.get('limit') || '200', 10)));
   const sql = `SELECT f.*, (SELECT value FROM votes v WHERE v.feedback_id = f.id AND v.email = ?) AS my_vote
     FROM feedback f ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY ${sort} LIMIT ${limit}`;
   const { results } = await env.DB.prepare(sql).bind(user.email, ...args).all();
