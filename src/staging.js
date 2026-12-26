@@ -108,6 +108,9 @@ export async function stagingTables(env) {
       created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS staging_outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, to_email TEXT NOT NULL, subject TEXT NOT NULL,
       text TEXT NOT NULL, created_at TEXT NOT NULL)`),
+    // One end-to-end run at a time (26 Dec 2026): this staging twin is shared by its own suite and the Asset Library's
+    // review suite; a reset by one wiped the other's data mid-run. Kept across resets.
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS staging_e2e_lock (id INTEGER PRIMARY KEY CHECK (id = 1), owner TEXT NOT NULL, until TEXT NOT NULL)'),
   ]);
   // Added for the email rule (20 Dec 2026): the headers (List-Unsubscribe) and Reply-To each email would carry.
   for (const col of ['headers', 'reply_to', 'html']) {
@@ -147,7 +150,7 @@ export async function resetStaging(env, { seed = false } = {}) {
   await ensureSchema(env.DB);
   await stagingTables(env);
   const { results } = await env.DB.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'staging_test_keys')",
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name NOT IN ('d1_migrations', 'staging_test_keys', 'staging_e2e_lock')",
   ).all();
   await env.DB.batch([
     ...results.map((t) => env.DB.prepare(`DELETE FROM "${t.name.replace(/"/g, '')}"`)),
@@ -419,6 +422,27 @@ export async function stagingRoute(request, env, url, signedIn, { ctx, opsEvent 
     const r = await seedReview(env, { assetsBase: String(b.assets_base || DEMO_ASSETS_BASE) });
     if (form) return new Response(null, { status: 303, headers: { location: '/__staging/', 'cache-control': 'no-store' } });
     return json({ ok: true, ...r });
+  }
+  // The end-to-end lock (CI key): claim it before a run (free, expired or already yours → 200; held → 423 with who and
+  // until when), release it after. A crashed run's lock expires by itself (30 minutes at most).
+  if ((path === '/__staging/lock' || path === '/__staging/unlock') && method === 'POST') {
+    if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);
+    const b = await body();
+    const owner = String(b.owner || '').trim().slice(0, 120);
+    if (!owner) return json({ error: 'Say who is running (owner).' }, 400);
+    if (path === '/__staging/unlock') {
+      await env.DB.prepare('DELETE FROM staging_e2e_lock WHERE id = 1 AND owner = ?').bind(owner).run();
+      return json({ ok: true });
+    }
+    const minutes = Math.min(30, Math.max(1, Number(b.minutes) || 20));
+    const now = new Date();
+    const until = new Date(now.getTime() + minutes * 60_000).toISOString();
+    await env.DB.prepare(`INSERT INTO staging_e2e_lock (id, owner, until) VALUES (1, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET owner = excluded.owner, until = excluded.until WHERE staging_e2e_lock.until < ? OR staging_e2e_lock.owner = excluded.owner`)
+      .bind(owner, until, now.toISOString()).run();
+    const held = await env.DB.prepare('SELECT owner, until FROM staging_e2e_lock WHERE id = 1').first();
+    if (held && held.owner === owner) return json({ ok: true, owner, until: held.until });
+    return json({ ok: false, held_by: held && held.owner, until: held && held.until }, 423);
   }
   if (path === '/__staging/reset' && method === 'POST') {
     if (!(await hasCiKey(request, env))) return json({ error: 'A CI key (X-Staging-Key) is required.' }, 403);

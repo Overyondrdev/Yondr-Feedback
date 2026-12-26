@@ -187,3 +187,22 @@ test('try it as someone else from a portal twin: an owner\'s form may come from 
   const r = await req('/__staging/test-login', { method: 'POST', headers: { origin: 'https://staging-assets.overyondrdev.com' }, body: { as: STAFF } });
   assert.equal(r.status, 403);
 });
+
+test('end-to-end lock: one run at a time; the holder renews and releases; it survives a reset; CI key only', async () => {
+  const K = { 'x-staging-key': CI_KEY };
+  const lock = (owner, extra = {}) => req('/__staging/lock', { method: 'POST', body: { owner, minutes: 20, ...extra }, headers: K });
+  assert.equal((await req('/__staging/lock', { method: 'POST', body: { owner: 'x' } })).status, 403);
+  assert.equal((await lock('asset-library run 1')).status, 200);
+  const held = await lock('yondr-feedback run 9');
+  assert.equal(held.status, 423);
+  assert.equal(held.data.held_by, 'asset-library run 1');
+  assert.equal((await lock('asset-library run 1')).status, 200, 'the holder may renew');
+  await req('/__staging/reset', { method: 'POST', body: {}, headers: K });
+  assert.equal((await lock('yondr-feedback run 9')).status, 423, 'a reset keeps the lock');
+  await req('/__staging/unlock', { method: 'POST', body: { owner: 'yondr-feedback run 9' }, headers: K }); // not theirs: no effect
+  assert.equal((await lock('yondr-feedback run 9')).status, 423);
+  await req('/__staging/unlock', { method: 'POST', body: { owner: 'asset-library run 1' }, headers: K });
+  assert.equal((await lock('yondr-feedback run 9')).status, 200);
+  env.DB.sqlite.prepare("UPDATE staging_e2e_lock SET until = '2000-01-01T00:00:00.000Z'").run();
+  assert.equal((await lock('asset-library run 2')).status, 200, 'an expired lock is free');
+});
