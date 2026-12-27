@@ -26,6 +26,28 @@ async function staging(method, path, data) {
   if (!res.ok()) throw new Error(`${path} failed: ${res.status()} ${body}`);
   return JSON.parse(body);
 }
+// One end-to-end run at a time on this staging twin (26 Dec 2026): the Asset Library's review suite uses it too, and a
+// reset by one wiped the other's data mid-run. Claim before the run (wait while someone else holds it), release after.
+export const RUN_OWNER = `yondr-feedback ${process.env.GITHUB_RUN_ID || 'local'}-${process.pid}`;
+export async function claimLock(owner = RUN_OWNER, { waitMinutes = 25 } = {}) {
+  const until = Date.now() + waitMinutes * 60_000;
+  for (;;) {
+    const ctx = await api();
+    const res = await ctx.post('/__staging/lock', { headers: { 'x-staging-key': KEY }, data: { owner, minutes: 30 } });
+    const body = await res.json().catch(() => ({}));
+    await ctx.dispose();
+    if (res.ok()) return body;
+    if (res.status() !== 423) throw new Error(`/__staging/lock failed: ${res.status()} ${JSON.stringify(body)}`);
+    if (Date.now() > until) throw new Error(`Staging is busy: ${body.held_by} holds it until ${body.until}.`);
+    console.log(`staging busy (${body.held_by}, until ${body.until}); waiting…`);
+    await new Promise((r) => setTimeout(r, 20_000));
+  }
+}
+export async function releaseLock(owner = RUN_OWNER) {
+  const ctx = await api();
+  await ctx.post('/__staging/unlock', { headers: { 'x-staging-key': KEY }, data: { owner } }).catch(() => {});
+  await ctx.dispose();
+}
 /** Empty staging and recreate the test people (Ada owner, Ben admin) and, with seed, the sample items. */
 export const reset = (seed = false) => staging('POST', '/__staging/reset', { seed });
 /** Emails the tool would have sent (newest first). */
