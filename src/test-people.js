@@ -14,6 +14,7 @@ export const TEST_PEOPLE = {
   // everyone's on the library's assets because the library says so (src/portals.js), Oscar (Owner) is an owner in both.
   assetViewer: { email: 'val.viewer@overyondr.com', name: 'Val Viewer', role: null },
   assetContributor: { email: 'colin.contrib@overyondr.com', name: 'Colin Contributor', role: null },
+  assetReviewer: { email: 'rae.reviewer@overyondr.com', name: 'Rae Reviewer', role: null },
   assetAdmin: { email: 'bea.brand@overyondr.com', name: 'Bea Brand-admin', role: null },
   assetOwner: { email: 'oscar.owner@overyondr.com', name: 'Oscar Owner', role: 'owner' },
   // An owner of the Asset Library who is NOT an owner or admin here, as the real owners are on staging: the asset review
