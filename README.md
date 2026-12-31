@@ -172,7 +172,8 @@ What people get:
 
 **Who sees what** (enforced by the API, never by the widget; `src/portals.js`):
 - The feedback tool's own **admins and owners** (D1 `admins`) see everything, as in the dashboard.
-- The **admins and owners of the portal** the item belongs to see everyone's comments on that portal's assets. The
+- The **admins and owners of the portal** the item belongs to (and, for the Asset Library, its **Reviewers**: they review
+  assets in review; owner, 31 Dec 2026) see everyone's comments on that portal's assets. The
   feedback tool asks the portal itself, **as the person**: over a service binding to the portal's Worker it calls the
   portal's own role endpoint with **only the person's `yondr_session` cookie** (on staging also the staging test
   session), no token or shared secret; the answer `{ role }` is mapped per project (`PORTALS`) and cached for 60

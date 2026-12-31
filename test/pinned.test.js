@@ -15,7 +15,8 @@ const OTHER = 'colin.contrib@overyondr.com';  // Asset Library Contributor (a re
 const BRAND = 'bea.brand@overyondr.com';      // Asset Library Brand admin: sees everyone's comments on its assets
 const ORIGIN = 'https://assets.overyondrdev.com';
 const BASE = 'https://feedback.overyondrdev.com';
-const ROLES = { [VIEWER]: 'viewer', [OTHER]: 'contributor', [BRAND]: 'admin' };
+const REVIEWER = 'rae.reviewer@overyondr.com';
+const ROLES = { [VIEWER]: 'viewer', [OTHER]: 'contributor', [BRAND]: 'admin', [REVIEWER]: 'reviewer' };
 
 const keys = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
 const pub = { ...(await crypto.subtle.exportKey('jwk', keys.publicKey)), kid: 'test-key' };
@@ -123,6 +124,9 @@ test('portal admins see everyone\'s comments; regular users only their own; othe
   assert.deepEqual((await list(VIEWER)).data.items.map((i) => i.id), [a.data.id]);
   assert.equal((await list(VIEWER)).data.scope, 'own');
   assert.deepEqual((await list(OTHER)).data.items.map((i) => i.id), [b.data.id]);
+  // Reviewers review assets in review: they see everyone's comments (owner, 31 Dec 2026); contributors still only theirs.
+  assert.equal((await list(REVIEWER)).data.scope, 'all');
+  assert.equal((await list(REVIEWER)).data.items.length, 2);
   const brand = await list(BRAND);
   assert.equal(brand.data.scope, 'all');
   assert.equal(brand.data.can_manage, true);

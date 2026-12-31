@@ -14,8 +14,9 @@ import { retryRead } from './resilience.js';
  * env.staging → its staging twin), its own `GET <path>` answering `{ role }` for the signed-in person, and a line here.
  */
 export const PORTALS = {
-  // Asset Library (Overyondrdev/asset-library): Brand admins and owners see everyone's comments.
-  assets: { binding: 'ASSET_LIBRARY', origin: 'https://assets.overyondrdev.com', path: '/api/ops/my-role', seesAll: ['admin', 'owner'] },
+  // Asset Library (Overyondrdev/asset-library): Brand admins, owners and Reviewers see everyone's comments (Reviewers
+  // review assets in review, so they see what others said; owner, 31 Dec 2026).
+  assets: { binding: 'ASSET_LIBRARY', origin: 'https://assets.overyondrdev.com', path: '/api/ops/my-role', seesAll: ['reviewer', 'admin', 'owner'] },
 };
 
 export const TTL_MS = 60_000;
