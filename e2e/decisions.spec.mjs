@@ -108,7 +108,9 @@ test('Implement a vague item: questions in the admin → answers → Implementin
   await page.locator('.drawer .decide').getByRole('button', { name: 'Implement', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Implement: a few questions' })).toBeVisible();
   await expect(page.getByRole('group', { name: 'What should change?' })).toBeVisible();
-  await expect(page.locator('.drawer .validity')).toContainText('Still valid');
+  // The "Still valid?" result in plain words (#53): it still needs doing, with Close it / It still needs work.
+  await expect(page.locator('.drawer .validity')).toContainText('still needs doing');
+  await expect(page.locator('.drawer .validity').getByRole('button', { name: 'It still needs work' })).toBeVisible();
   await shot(page, '4-implement-questions');
   await page.getByRole('radio', { name: 'The spacing' }).check();
   await page.getByRole('textbox', { name: /Your own answer to: How should it look/ }).fill('Same spacing as the second section');
@@ -139,8 +141,8 @@ test('Still valid? Check now → Already fixed, out of review, the author thanke
   await openItem(page, ids.fixed);
   await page.locator('.drawer .validity').getByRole('button', { name: 'Check now' }).click();
   await expect(page.locator('.drawer .decided')).toContainText('Already fixed');
-  await expect(page.locator('.drawer .validity')).toContainText('Fixed');
-  await expect(page.locator('.drawer .validity')).toContainText('checked');
+  await expect(page.locator('.drawer .validity')).toContainText('looks fixed');
+  await expect(page.locator('.drawer .validity')).toContainText('Checked');
   await shot(page, '8-still-valid-fixed');
   expect((await outbox()).some((m) => m.subject.includes(`#${ids.fixed}`))).toBe(false); // thanked in the app
   await page.keyboard.press('Escape');
