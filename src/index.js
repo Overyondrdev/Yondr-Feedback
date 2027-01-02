@@ -25,6 +25,18 @@ import { isStaging, stagingRoute, withRibbon } from './staging.js';
 import { serveFont } from './yondr-fonts.js';
 import { HUB_PREFIX } from './hub.js';
 import { unsubscribeRoute } from './notify.js';
+
+/**
+ * Does the browser's If-None-Match name this ETag? Cloudflare turns a strong ETag into a weak one (W/"…") when it
+ * compresses a response, and the browser sends that back, so compare without the W/ (RFC 9110 weak comparison; a list
+ * or * allowed). An exact string match never matched a compressed file: every revalidation downloaded it again.
+ */
+export function etagMatches(header, etag) {
+  if (!header || !etag) return false;
+  const bare = (t) => t.trim().replace(/^W\//, '');
+  return header.split(',').some((t) => t.trim() === '*' || bare(t) === bare(etag));
+}
+
 // The Yondr home's hub API (src/hub.js) lives on the binding-only entrypoint `Hub`: only a Worker with a service binding
 // { entrypoint: "Hub" } reaches it; on the public host /api/hub/* is a plain 404.
 export { Hub } from './hub.js';
@@ -70,7 +82,7 @@ function serveFile(request, path) {
     headers['cross-origin-resource-policy'] = 'cross-origin';
   }
   if (path.endsWith('.html')) { headers['content-security-policy'] = ADMIN_CSP; headers['x-frame-options'] = 'DENY'; }
-  if (request.headers.get('if-none-match') === f.etag) return new Response(null, { status: 304, headers });
+  if (etagMatches(request.headers.get('if-none-match'), f.etag)) return new Response(null, { status: 304, headers });
   return new Response(request.method === 'HEAD' ? null : body(path, f), { headers });
 }
 
